@@ -1,0 +1,11 @@
+{
+  "identifier": "main",
+  "description": "Seules commandes accessibles à la fenêtre principale",
+  "windows": ["main"],
+  "permissions": [
+    "allow-snapshot", "allow-add-project", "allow-update-project", "allow-remove-project",
+    "allow-review-project", "allow-approve-project", "allow-start-project", "allow-stop-project",
+    "allow-project-logs", "allow-free-port", "allow-set-service", "allow-set-container",
+    "allow-container-logs", "allow-open-docker", "allow-open-port", "allow-open-folder", "allow-journal"
+  ]
+}
