@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::NetworkManagement::IpHelper::*;
+use windows_sys::Win32::Security::Credentials::*;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
 use windows_sys::Win32::System::JobObjects::*;
 use windows_sys::Win32::System::Services::*;
@@ -414,6 +415,65 @@ pub fn control_service(name: &str, start: bool) -> Result<(), u32> {
         }
         Err(ERROR_SERVICE_REQUEST_TIMEOUT)
     }
+}
+
+/// Commande enregistrée d'un service : sert à retrouver son fichier journal.
+pub fn service_command(name: &str) -> Option<String> {
+    if !is_dev_service(name) {
+        return None;
+    }
+    unsafe {
+        let m = Sc(Some(OpenSCManagerW(null(), null(), SC_MANAGER_CONNECT)).filter(|h| !h.is_null())?);
+        let s = Sc(Some(OpenServiceW(m.0, wide(name).as_ptr(), SERVICE_QUERY_CONFIG)).filter(|h| !h.is_null())?);
+        let mut buf = vec![0u64; 1024];
+        let mut need = 0;
+        let q = buf.as_mut_ptr() as *mut QUERY_SERVICE_CONFIGW;
+        if QueryServiceConfigW(s.0, q, (buf.len() * 8) as u32, &mut need) == 0 {
+            return None;
+        }
+        Some(from_ptr((*q).lpBinaryPathName))
+    }
+}
+
+// ---------------------------------------------------------------- secrets
+
+pub fn write_secret(target: &str, data: &[u8]) -> Result<(), String> {
+    let mut t = wide(target);
+    let mut user = wide("Portique");
+    unsafe {
+        let mut c: CREDENTIALW = zeroed();
+        c.Type = CRED_TYPE_GENERIC;
+        c.TargetName = t.as_mut_ptr();
+        c.UserName = user.as_mut_ptr();
+        c.CredentialBlobSize = data.len() as u32;
+        c.CredentialBlob = data.as_ptr() as *mut u8;
+        c.Persist = CRED_PERSIST_LOCAL_MACHINE;
+        if CredWriteW(&c, 0) == 0 {
+            return Err("Windows n'a pas pu enregistrer la connexion dans son coffre.".into());
+        }
+    }
+    Ok(())
+}
+
+pub fn read_secret(target: &str) -> Option<Vec<u8>> {
+    unsafe {
+        let mut p: *mut CREDENTIALW = null_mut();
+        if CredReadW(wide(target).as_ptr(), CRED_TYPE_GENERIC, 0, &mut p) == 0 {
+            return None;
+        }
+        let v = std::slice::from_raw_parts((*p).CredentialBlob, (*p).CredentialBlobSize as usize).to_vec();
+        CredFree(p as *const c_void);
+        Some(v)
+    }
+}
+
+pub fn delete_secret(target: &str) -> Result<(), String> {
+    unsafe {
+        if CredDeleteW(wide(target).as_ptr(), CRED_TYPE_GENERIC, 0) == 0 && GetLastError() != ERROR_NOT_FOUND {
+            return Err("Windows n'a pas pu effacer la connexion de son coffre.".into());
+        }
+    }
+    Ok(())
 }
 
 fn service_error(code: u32) -> String {

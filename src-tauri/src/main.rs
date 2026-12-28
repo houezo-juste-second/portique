@@ -2,7 +2,10 @@
 
 mod core;
 mod docker;
+mod forge;
+mod packages;
 mod project;
+mod service_logs;
 mod store;
 mod win;
 
@@ -14,9 +17,39 @@ use tauri::{AppHandle, Manager, State, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::core::{Core, LogChunk, Snapshot};
+use crate::forge::{Forge, Kind};
 
 type C<'a> = State<'a, Arc<Core>>;
+type F<'a> = State<'a, Forges>;
 type Res<T> = Result<T, String>;
+
+struct Forges {
+    github: Arc<Forge>,
+    gitlab: Arc<Forge>,
+}
+
+impl Forges {
+    fn of(&self, k: Kind) -> &Arc<Forge> {
+        match k {
+            Kind::Github => &self.github,
+            Kind::Gitlab => &self.gitlab,
+        }
+    }
+}
+
+fn label(k: Kind) -> &'static str {
+    match k {
+        Kind::Github => "GitHub",
+        Kind::Gitlab => "GitLab",
+    }
+}
+
+fn key(k: Kind) -> &'static str {
+    match k {
+        Kind::Github => "github",
+        Kind::Gitlab => "gitlab",
+    }
+}
 
 fn name(c: &Core, id: &str) -> String {
     c.store.get(id).map(|p| p.settings.name).unwrap_or_default()
@@ -129,6 +162,121 @@ fn journal(c: C) -> Vec<store::Entry> {
     c.store.journal()
 }
 
+#[tauri::command(async)]
+fn service_logs(service: String) -> Res<Vec<String>> {
+    service_logs::read(&service)
+}
+
+#[tauri::command(async)]
+fn docker_storage() -> Res<docker::Storage> {
+    docker::storage()
+}
+
+#[tauri::command(async)]
+fn docker_delete(c: C, kind: String, target: String, label: String) -> Res<()> {
+    let action = match kind.as_str() {
+        "container" => "Supprimer le conteneur",
+        "image" => "Supprimer l'image",
+        _ => "Supprimer le volume",
+    };
+    let label: String = label.chars().filter(|c| !c.is_control()).take(120).collect();
+    logged(&c, action, &label, docker::delete(&kind, &target))
+}
+
+#[tauri::command(async)]
+fn list_packages(c: C, id: String) -> Res<Vec<packages::Package>> {
+    Ok(packages::list(Path::new(&c.store.get(&id)?.dir)))
+}
+
+#[tauri::command(async)]
+fn check_packages(c: C, id: String) -> Res<Vec<packages::Package>> {
+    let p = c.store.get(&id)?;
+    let dir = Path::new(&p.dir);
+    packages::check(dir, &project::detect(dir))
+}
+
+#[tauri::command(async)]
+fn search_packages(app: AppHandle, query: String) -> Res<Vec<packages::Found>> {
+    // Dossier neutre : le .npmrc d'un projet ne doit pas détourner la recherche.
+    packages::search(&app.path().app_data_dir().map_err(|e| e.to_string())?, &query)
+}
+
+#[tauri::command(async)]
+fn package_info(app: AppHandle, package: String, version: String) -> Res<packages::Info> {
+    packages::info(&app.path().app_data_dir().map_err(|e| e.to_string())?, &package, &version)
+}
+
+#[tauri::command(async)]
+fn install_package(c: C, id: String, package: String, version: String, dev: bool) -> Res<()> {
+    let r = c.trusted_dir(&id).and_then(|(dir, d)| packages::install(&dir, &d, &package, &version, dev));
+    logged(&c, "Installer un paquet", &format!("{package}@{version} dans {}", name(&c, &id)), r)
+}
+
+#[tauri::command(async)]
+fn remove_package(c: C, id: String, package: String) -> Res<()> {
+    let r = c.trusted_dir(&id).and_then(|(dir, d)| packages::remove(&dir, &d, &package));
+    logged(&c, "Retirer un paquet", &format!("{package} de {}", name(&c, &id)), r)
+}
+
+#[derive(serde::Serialize)]
+struct ForgeView {
+    client: String,
+    status: forge::Status,
+}
+
+#[tauri::command(async)]
+fn forge_status(c: C, f: F, forge: Kind) -> ForgeView {
+    ForgeView { client: c.store.clients().remove(key(forge)).unwrap_or_default(), status: f.of(forge).status() }
+}
+
+#[tauri::command(async)]
+fn forge_connect(c: C, f: F, forge: Kind, client: String) -> Res<forge::Status> {
+    let client = client.trim();
+    let r = f.of(forge).connect(client);
+    if r.is_ok() {
+        c.store.set_client(key(forge), client)?;
+    }
+    logged(&c, "Connecter un compte", label(forge), r)
+}
+
+#[tauri::command(async)]
+fn forge_cancel(f: F, forge: Kind) {
+    f.of(forge).cancel()
+}
+
+#[tauri::command(async)]
+fn forge_disconnect(c: C, f: F, forge: Kind) -> Res<()> {
+    logged(&c, "Déconnecter un compte", label(forge), f.of(forge).disconnect())
+}
+
+#[tauri::command(async)]
+fn forge_repos(f: F, forge: Kind) -> Res<Vec<forge::Repo>> {
+    f.of(forge).repos()
+}
+
+#[tauri::command(async)]
+fn forge_requests(f: F, forge: Kind, repo: String) -> Res<Vec<forge::Request>> {
+    f.of(forge).requests(&repo)
+}
+
+/// Clone, puis ajoute le dépôt aux projets s'il s'y prête. Renvoie l'identifiant du projet, ou rien.
+#[tauri::command(async)]
+fn forge_clone(app: AppHandle, c: C, f: F, forge: Kind, repo: String) -> Res<Option<String>> {
+    let title = "Choisir où cloner le dépôt";
+    let Some(p) = app.dialog().file().set_title(title).blocking_pick_folder() else { return Ok(None) };
+    let parent = p.into_path().map_err(|e| e.to_string())?;
+    let dir = logged(&c, "Cloner un dépôt", &repo, f.of(forge).clone_repo(&repo, &parent))?;
+    Ok(c.add(&dir).ok())
+}
+
+#[tauri::command(async)]
+fn open_page(url: String) -> Res<()> {
+    if !forge::valid_page(&url) {
+        return Err("Cette adresse n'est pas autorisée.".into());
+    }
+    tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
 fn show(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
@@ -147,6 +295,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             app.manage(Core::new(&app.path().app_data_dir()?)?);
+            app.manage(Forges { github: Forge::new(Kind::Github), gitlab: Forge::new(Kind::Gitlab) });
             let open = MenuItem::with_id(app, "open", "Ouvrir Portique", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Arrêter les projets et quitter", true, None::<&str>)?;
             let mut tray = TrayIconBuilder::new()
@@ -181,7 +330,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             snapshot, add_project, update_project, remove_project, review_project, approve_project, start_project,
             stop_project, project_logs, free_port, set_service, set_container, container_logs, open_docker, open_port,
-            open_folder, journal
+            open_folder, journal, service_logs, docker_storage, docker_delete, list_packages, check_packages, search_packages, package_info, install_package, remove_package, forge_status, forge_connect, forge_cancel, forge_disconnect, forge_repos, forge_requests, forge_clone, open_page
         ])
         .run(tauri::generate_context!())
         .expect("Portique n'a pas pu démarrer");

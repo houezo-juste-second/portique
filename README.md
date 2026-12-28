@@ -2,6 +2,8 @@
 
 Application de bureau Windows qui lance tes projets avec tout ce dont ils ont besoin, et montre qui occupe chaque port.
 
+Elle gère aussi les services de développement, Docker, les paquets npm et pnpm, et tes dépôts GitHub et GitLab.
+
 ```
 npm install
 npm run app          # développement
@@ -12,5 +14,5 @@ npm run dev          # interface seule, avec des données de démonstration
 
 Prérequis : Node.js et Rust, avec MinGW-w64 (chaîne GNU) ou les Build Tools C++ de Microsoft.
 
-- [Décisions de la V1](docs/decisions-v1.md)
+- [Décisions](docs/decisions.md)
 - [Charte graphique](docs/charte-graphique.md)

@@ -78,7 +78,7 @@ export interface Snapshot {
   projects: Project[];
   ports: PortRow[];
   services: Service[];
-  docker: { engine: "absent" | "off" | "on"; containers: Container[] };
+  docker: { engine: "absent" | "off" | "starting" | "on"; containers: Container[] };
 }
 
 export interface Review {
@@ -90,6 +90,49 @@ export interface LogChunk {
   run: number;
   next: number;
   lines: string[];
+}
+
+export interface Storage {
+  images: { id: string; name: string; size: string; created: string; used: boolean }[];
+  volumes: { name: string; used: boolean }[];
+}
+
+export interface Package {
+  name: string;
+  range: string;
+  dev: boolean;
+  current: string | null;
+  latest: string | null;
+  risk: string | null;
+}
+
+export interface Found { name: string; version: string; description: string; publisher: string; date: string }
+
+export interface PackageInfo extends Omit<Found, "date"> {
+  license: string;
+  homepage: string;
+  size: number;
+  installScript: boolean;
+  deprecated: string | null;
+}
+
+export type ForgeKind = "github" | "gitlab";
+
+export interface ForgeState {
+  client: string;
+  status: { kind: "disconnected"; message: string | null } | { kind: "waiting"; code: string; url: string } | { kind: "connected"; login: string };
+}
+
+export interface Repo { name: string; private: boolean; description: string; updated: string; url: string }
+
+export interface Request {
+  number: number;
+  title: string;
+  author: string;
+  draft: boolean;
+  updated: string;
+  url: string;
+  ci: "ok" | "failed" | "running" | null;
 }
 
 export interface Entry {
@@ -123,5 +166,22 @@ export const api = {
   openDocker: () => call<void>("open_docker"),
   openPort: (port: number) => call<void>("open_port", { port }),
   openFolder: (id: string, editor: boolean) => call<void>("open_folder", { id, editor }),
+  serviceLogs: (service: string) => call<string[]>("service_logs", { service }),
+  dockerStorage: () => call<Storage>("docker_storage"),
+  dockerDelete: (kind: string, target: string, label: string) => call<void>("docker_delete", { kind, target, label }),
+  listPackages: (id: string) => call<Package[]>("list_packages", { id }),
+  checkPackages: (id: string) => call<Package[]>("check_packages", { id }),
+  searchPackages: (query: string) => call<Found[]>("search_packages", { query }),
+  packageInfo: (name: string, version: string) => call<PackageInfo>("package_info", { package: name, version }),
+  installPackage: (id: string, name: string, version: string, dev: boolean) => call<void>("install_package", { id, package: name, version, dev }),
+  removePackage: (id: string, name: string) => call<void>("remove_package", { id, package: name }),
+  forgeStatus: (forge: ForgeKind) => call<ForgeState>("forge_status", { forge }),
+  forgeConnect: (forge: ForgeKind, client: string) => call<unknown>("forge_connect", { forge, client }),
+  forgeCancel: (forge: ForgeKind) => call<void>("forge_cancel", { forge }),
+  forgeDisconnect: (forge: ForgeKind) => call<void>("forge_disconnect", { forge }),
+  forgeRepos: (forge: ForgeKind) => call<Repo[]>("forge_repos", { forge }),
+  forgeRequests: (forge: ForgeKind, repo: string) => call<Request[]>("forge_requests", { forge, repo }),
+  forgeClone: (forge: ForgeKind, repo: string) => call<string | null>("forge_clone", { forge, repo }),
+  openPage: (url: string) => call<void>("open_page", { url }),
   journal: () => call<Entry[]>("journal"),
 };

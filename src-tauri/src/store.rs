@@ -1,6 +1,7 @@
 //! Projets (JSON) et journal des actions (une ligne JSON par action, 90 jours). Aucun secret n'y est écrit.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -90,6 +91,17 @@ impl Store {
     fn entries(&self) -> Vec<Entry> {
         let t = fs::read_to_string(self.dir.join("journal.jsonl")).unwrap_or_default();
         t.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+    }
+
+    /// Identifiants d'application des forges. Ils sont publics, ce ne sont pas des secrets.
+    pub fn clients(&self) -> HashMap<String, String> {
+        fs::read(self.dir.join("forges.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    pub fn set_client(&self, forge: &str, id: &str) -> Result<(), String> {
+        let mut m = self.clients();
+        m.insert(forge.into(), id.into());
+        fs::write(self.dir.join("forges.json"), serde_json::to_vec_pretty(&m).unwrap_or_default()).map_err(|e| e.to_string())
     }
 
     fn trim(&self) {

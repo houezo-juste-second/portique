@@ -2,13 +2,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type PortRow, type Project, type Snapshot } from "./ipc/client";
 import { ConflictDialog, FreeDialog, ReviewDialog } from "./features/Dialogs";
 import { DockerView } from "./features/Docker";
+import { ForgesView } from "./features/Forges";
 import { JournalView } from "./features/Journal";
+import { PackagesView } from "./features/Packages";
 import { Palette } from "./features/Palette";
 import { PortsView } from "./features/Ports";
 import { ProjectsView } from "./features/Projects";
 import { ServicesView } from "./features/Services";
 
-export type View = "projects" | "ports" | "services" | "docker" | "journal";
+export type View = "projects" | "ports" | "services" | "docker" | "packages" | "forges" | "journal";
 export type Tab = "output" | "settings";
 type Ask = { kind: "review" | "conflict"; project: Project } | { kind: "free"; row: PortRow } | null;
 
@@ -23,7 +25,7 @@ export interface Actions {
   go: (v: View) => void;
 }
 
-const VIEWS: [View, string][] = [["projects", "Projets"], ["ports", "Ports"], ["services", "Services"], ["docker", "Docker"], ["journal", "Journal"]];
+const VIEWS: [View, string][] = [["projects", "Projets"], ["ports", "Ports"], ["services", "Services"], ["docker", "Docker"], ["packages", "Paquets"], ["forges", "Dépôts"], ["journal", "Journal"]];
 const THEMES = { auto: "Thème du système", light: "Thème clair", dark: "Thème sombre" } as const;
 type Theme = keyof typeof THEMES;
 
@@ -110,7 +112,7 @@ export function App() {
     ports: snap?.ports.filter((r) => r.owner.kind !== "system").length || null,
     services: snap?.services.filter((s) => s.state === "running").length || null,
     docker: snap?.docker.containers.filter((c) => c.running).length || null,
-    journal: null,
+    packages: null, forges: null, journal: null,
   };
 
   return (
@@ -148,6 +150,8 @@ export function App() {
             : view === "ports" ? <PortsView rows={snap.ports} actions={actions} />
             : view === "services" ? <ServicesView services={snap.services} ports={snap.ports} actions={actions} />
             : view === "docker" ? <DockerView docker={snap.docker} actions={actions} />
+            : view === "packages" ? <PackagesView projects={snap.projects} actions={actions} />
+            : view === "forges" ? <ForgesView actions={actions} />
             : <JournalView />}
         </main>
       </div>

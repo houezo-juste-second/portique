@@ -1,5 +1,5 @@
 // Données de démonstration : servent à travailler l'interface dans un navigateur, absentes de l'application construite.
-import type { Entry, Phase, Project, Snapshot } from "./client";
+import type { Entry, ForgeState, Package, Phase, Project, Snapshot } from "./client";
 
 const empty = new URLSearchParams(location.search).has("vide");
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -39,6 +39,22 @@ const journal: Entry[] = [
 ];
 const out = ["\u001b[2m· pnpm run dev\u001b[0m", "", "> boutique@0.1.0 dev C:\\dev\\boutique", "> next dev", "", "\u001b[1m\u001b[35m▲ Next.js 16\u001b[0m", "- Local:   \u001b[36mhttp://localhost:3000\u001b[0m", "", "\u001b[32m✓\u001b[0m Ready in 412ms", "\u001b[33m⚠\u001b[0m Image « hero.jpg » sans dimensions", " GET / 200 in 38ms", " GET /panier 200 in 21ms", "<script>alert(1)</script>"];
 
+const storage = {
+  images: [
+    { id: "sha256:" + "a1".repeat(32), name: "redis:7-alpine", size: "41.4MB", created: "3 weeks ago", used: true },
+    { id: "sha256:" + "b2".repeat(32), name: "node:20", size: "1.1GB", created: "8 months ago", used: false },
+    { id: "sha256:" + "c3".repeat(32), name: "Sans nom", size: "312MB", created: "5 months ago", used: false },
+  ],
+  volumes: [{ name: "api-client_pgdata", used: true }, { name: "ancien_mysql", used: false }],
+};
+const packages: Package[] = [
+  { name: "next", range: "^15.1.0", dev: false, current: "15.1.0", latest: "16.2.1", risk: "critical" },
+  { name: "react", range: "^19.3.0", dev: false, current: "19.3.0", latest: "19.3.1", risk: null },
+  { name: "mongoose", range: "^9.0.0", dev: false, current: "9.0.0", latest: null, risk: null },
+  { name: "typescript", range: "^6.0.0", dev: true, current: "6.0.0", latest: null, risk: null },
+];
+const forges: Record<string, ForgeState> = { github: { client: "", status: { kind: "disconnected", message: null } }, gitlab: { client: "", status: { kind: "disconnected", message: null } } };
+
 export async function answer(cmd: string, a: any): Promise<unknown> {
   await wait(40);
   const p = s.projects.find((x) => x.id === a.id);
@@ -62,6 +78,31 @@ export async function answer(cmd: string, a: any): Promise<unknown> {
     case "update_project": Object.assign(p!, a.settings); return;
     case "remove_project": s.projects = s.projects.filter((x) => x !== p); return;
     case "set_service": throw "Autorisation Windows refusée : rien n'a été modifié.";
+    case "service_logs": return ["\u001b[2m2026-12-28 09:12:04\u001b[0m  Waiting for connections", "\u001b[2m2026-12-28 09:14:40\u001b[0m  \u001b[33mSlow query\u001b[0m"];
+    case "docker_storage": return structuredClone(storage);
+    case "docker_delete":
+      s.docker.containers = s.docker.containers.filter((c) => c.name !== a.target);
+      storage.images = storage.images.filter((i) => i.id !== a.target);
+      storage.volumes = storage.volumes.filter((v) => v.name !== a.target);
+      return;
+    case "list_packages": return packages.map((x) => ({ ...x, latest: null, risk: null }));
+    case "check_packages": await wait(300); return structuredClone(packages);
+    case "search_packages": return [{ name: "zod", version: "4.3.0", description: "Validation de schémas pour TypeScript", publisher: "colinhacks", date: "" }, { name: "react", version: "19.3.1", description: "Interfaces", publisher: "fb", date: "" }];
+    case "package_info": return { name: a.package, version: a.version, description: "Description du paquet telle que publiée par son auteur.", publisher: "vercel-release-bot", license: "MIT", homepage: "", size: 131000000, installScript: a.package === "next", deprecated: null };
+    case "install_package": { await wait(400); const x = packages.find((k) => k.name === a.package); if (x) Object.assign(x, { current: a.version, latest: null, risk: null }); else packages.push({ name: a.package, range: a.version, dev: a.dev, current: a.version, latest: null, risk: null }); return; }
+    case "remove_package": packages.splice(packages.findIndex((k) => k.name === a.package), 1); return;
+    case "forge_status": return structuredClone(forges[a.forge]);
+    case "forge_connect":
+      forges[a.forge] = { client: a.client, status: { kind: "waiting", code: "WDJB-MJHT", url: "https://github.com/login/device" } };
+      setTimeout(() => { if (forges[a.forge].status.kind === "waiting") forges[a.forge].status = { kind: "connected", login: "awa-dev" }; }, 2500);
+      return;
+    case "forge_cancel": case "forge_disconnect": forges[a.forge].status = { kind: "disconnected", message: null }; return;
+    case "forge_repos": return [
+      { name: "awa-dev/boutique", private: true, description: "Boutique en ligne", updated: new Date(Date.now() - 3 * 3600e3).toISOString(), url: "https://github.com/awa-dev/boutique" },
+      { name: "awa-dev/blog", private: false, description: "", updated: new Date(Date.now() - 40 * 86400e3).toISOString(), url: "https://github.com/awa-dev/blog" }];
+    case "forge_requests": return a.repo.endsWith("blog") ? [] : [
+      { number: 42, title: "Panier : conserver les articles après connexion", author: "awa-dev", draft: false, updated: new Date(Date.now() - 7200e3).toISOString(), url: "https://github.com/", ci: "ok" },
+      { number: 41, title: "Passage à Next.js 16", author: "kofi", draft: true, updated: new Date(Date.now() - 86400e3).toISOString(), url: "https://github.com/", ci: "failed" }];
     default: return null;
   }
 }

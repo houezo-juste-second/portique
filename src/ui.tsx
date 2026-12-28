@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 /** Fenêtre modale native : focus piégé et touche Échap gérés par le navigateur. */
 export function Modal({ title, onClose, children, className = "" }: { title: string; onClose: () => void; children: ReactNode; className?: string }) {
@@ -12,6 +12,28 @@ export function Modal({ title, onClose, children, className = "" }: { title: str
       onMouseDown={(e) => { if (e.target === ref.current) onClose(); }}>
       {children}
     </dialog>
+  );
+}
+
+export function Confirm({ title, action, onClose, onConfirm, children }: { title: string; action: string; onClose: () => void; onConfirm: () => void; children?: ReactNode }) {
+  return (
+    <Modal title={title} onClose={onClose}>
+      <h2>{title}</h2>
+      {children}
+      <footer><button className="btn" autoFocus onClick={onClose}>Annuler</button><button className="btn stop" onClick={onConfirm}>{action}</button></footer>
+    </Modal>
+  );
+}
+
+export function LogsModal({ name, load, empty, onClose }: { name: string; load: () => Promise<string[]>; empty: string; onClose: () => void }) {
+  const [lines, setLines] = useState<string[] | null>(null);
+  useEffect(() => { load().then(setLines, (e) => setLines([String(e)])); }, [name]);
+  return (
+    <Modal title={`Journaux de ${name}`} onClose={onClose} className="wide">
+      <h2>Journaux de {name}</h2>
+      <Output lines={lines ?? []} empty={lines ? empty : "Lecture…"} />
+      <footer><button className="btn" onClick={onClose}>Fermer</button></footer>
+    </Modal>
   );
 }
 

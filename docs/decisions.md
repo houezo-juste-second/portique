@@ -1,12 +1,12 @@
-# Décisions de la V1
+# Décisions
 
 Usage personnel, Windows 11. Ce document complète le cahier des charges 0.1 et l'emporte sur lui en cas d'écart.
 
 ## Périmètre
 - **Gardé :** ports, services, projets Node et Docker Compose, journal.
 - **Ajouté :** lancement en chaîne (services, conteneurs, script, navigateur), résolution des conflits de port, conteneurs (voir, démarrer, arrêter, journaux), recherche Ctrl+K, icône près de l'horloge.
-- **Retiré :** pare-feu, winget. **Reporté :** GitHub, GitLab, Linux, nettoyage Docker, interface en anglais.
-- F07 (journaux d'un service Windows) est reporté.
+- **Ajouté ensuite :** journaux de services, images, volumes et nettoyage Docker, paquets npm et pnpm, GitHub et GitLab.
+- **Retiré :** pare-feu, winget. **Reporté :** Linux, interface en anglais.
 
 ## Écarts d'architecture
 | Prévu | Fait | Raison |
@@ -16,6 +16,12 @@ Usage personnel, Windows 11. Ce document complète le cahier des charges 0.1 et 
 | bollard | Client `docker` officiel, arguments fixes | Suit le contexte Docker actif et sert aussi à Compose. |
 | Confirmation hors WebView et jeton | Confirmation dans l'interface, tout est revérifié par le cœur | L'UAC protège les actions élevées. Un PID est toujours vérifié avec sa date de démarrage. |
 | Ports UDP | TCP seulement | Les serveurs de développement écoutent en TCP. |
+
+## Modules ajoutés
+- **Docker :** pas de `prune`. Seuls les éléments cochés partent, sans `--force`. Les volumes ne sont jamais cochés d'avance.
+- **Paquets :** scripts d'installation jamais exécutés, éditeur et version affichés avant, projet approuvé exigé. yarn n'est pas pris en charge.
+- **Dépôts :** connexion par code d'appareil, en lecture seule. Chaque utilisateur crée sa propre application : aucun secret n'est livré avec Portique. Les jetons sont dans le Gestionnaire d'identification de Windows. Pour cloner, le jeton passe à git par l'environnement et n'est proposé qu'au serveur de la forge.
+- **Journaux de services :** MongoDB et PostgreSQL. Windows peut réserver ceux de PostgreSQL aux administrateurs.
 
 ## Garanties
 - Chaque commande de l'interface est autorisée une par une dans `capabilities/main.json`. Pas de plugin shell.

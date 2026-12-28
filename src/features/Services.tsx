@@ -1,12 +1,13 @@
 import { useState } from "react";
 import type { Actions } from "../App";
 import { api, type PortRow, type Service } from "../ipc/client";
-import { Empty } from "../ui";
+import { Empty, LogsModal } from "../ui";
 
 const LABEL = { running: "En marche", stopped: "Arrêté", starting: "Démarre", stopping: "S'arrête" };
 
 export function ServicesView({ services, ports, actions }: { services: Service[]; ports: PortRow[]; actions: Actions }) {
   const [busy, setBusy] = useState<string | null>(null);
+  const [logs, setLogs] = useState<Service | null>(null);
   const set = async (s: Service, start: boolean) => {
     setBusy(s.name);
     await actions.run(() => api.setService(s.name, start));
@@ -29,7 +30,7 @@ export function ServicesView({ services, ports, actions }: { services: Service[]
                     <td><strong>{s.label}</strong><small>{s.name}</small></td>
                     <td><span className="state" data-state={s.state}>{LABEL[s.state]}</span></td>
                     <td className="num">{port ?? ""}</td>
-                    <td className="acts"><button className={`btn ${up ? "" : "go"}`} disabled={busy !== null || s.state === "starting" || s.state === "stopping"} onClick={() => set(s, !up)}>{busy === s.name ? "En cours…" : up ? "Arrêter" : "Démarrer"}</button></td>
+                    <td className="acts">{s.name !== "com.docker.service" && <button className="btn" onClick={() => setLogs(s)}>Journaux</button>}<button className={`btn ${up ? "" : "go"}`} disabled={busy !== null || s.state === "starting" || s.state === "stopping"} onClick={() => set(s, !up)}>{busy === s.name ? "En cours…" : up ? "Arrêter" : "Démarrer"}</button></td>
                   </tr>
                 );
               })}
@@ -37,6 +38,7 @@ export function ServicesView({ services, ports, actions }: { services: Service[]
           </table>
         </>
       )}
+      {logs && <LogsModal name={logs.label} load={() => api.serviceLogs(logs.name)} empty="Ce journal est vide." onClose={() => setLogs(null)} />}
     </section>
   );
 }

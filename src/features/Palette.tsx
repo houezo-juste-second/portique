@@ -21,7 +21,7 @@ function build(s: Snapshot, a: Actions): Item[] {
   for (const x of s.services) items.push({ label: `${x.state === "running" ? "Arrêter" : "Démarrer"} ${x.label}`, hint: "Service", go: () => { a.run(() => api.setService(x.name, x.state !== "running")); } });
   for (const c of s.docker.containers) items.push({ label: `${c.running ? "Arrêter" : "Démarrer"} ${c.name}`, hint: "Conteneur", go: () => { a.run(() => api.setContainer(c.name, !c.running)); } });
   items.push({ label: "Ajouter un projet", hint: "", go: a.add });
-  for (const [v, l] of [["projects", "les projets"], ["ports", "les ports"], ["services", "les services"], ["docker", "Docker"], ["journal", "le journal"]] as [View, string][])
+  for (const [v, l] of [["projects", "les projets"], ["ports", "les ports"], ["services", "les services"], ["docker", "Docker"], ["packages", "les paquets"], ["forges", "les dépôts GitHub et GitLab"], ["journal", "le journal"]] as [View, string][])
     items.push({ label: `Voir ${l}`, hint: "", go: () => a.go(v) });
   return items;
 }

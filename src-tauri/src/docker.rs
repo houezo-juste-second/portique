@@ -21,7 +21,7 @@ pub struct Container {
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct State {
-    /// "absent", "off" ou "on"
+    /// "absent", "off", "starting" (lancé mais sans réponse) ou "on"
     pub engine: String,
     pub containers: Vec<Container>,
 }
@@ -69,7 +69,7 @@ pub fn read() -> State {
     let list = if pipes { run(&["ps", "-a", "--no-trunc", "--format", "{{json .}}"]).ok() } else { None };
     match list {
         Some(s) => State { engine: "on".into(), containers: parse(&s) },
-        None => State { engine: "off".into(), containers: vec![] },
+        None => State { engine: if pipes { "starting" } else { "off" }.into(), containers: vec![] },
     }
 }
 
@@ -94,6 +94,76 @@ fn parse(s: &str) -> Vec<Container> {
         .collect();
     v.sort_by(|a, b| b.running.cmp(&a.running).then_with(|| a.name.cmp(&b.name)));
     v
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Image {
+    pub id: String,
+    pub name: String,
+    pub size: String,
+    pub created: String,
+    pub used: bool,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Volume {
+    pub name: String,
+    pub used: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Storage {
+    images: Vec<Image>,
+    volumes: Vec<Volume>,
+}
+
+/// Images et volumes, avec ce qui sert encore à un conteneur, même arrêté.
+pub fn storage() -> Result<Storage, String> {
+    let ps = run(&["ps", "-aq", "--no-trunc"])?;
+    let ids: Vec<&str> = ps.split_whitespace().collect();
+    // L'identifiant exact de l'image, et non son nom, qui a pu être réattribué.
+    let used = if ids.is_empty() { String::new() } else { run(&[&["inspect", "--format", "{{.Image}}"], &ids[..]].concat())? };
+    let images = run(&["images", "--no-trunc", "--format", "{{json .}}"])?;
+    let all = run(&["volume", "ls", "-q"])?;
+    let free = run(&["volume", "ls", "-q", "-f", "dangling=true"])?;
+    let free: Vec<&str> = free.lines().collect();
+    Ok(Storage {
+        images: parse_images(&images, &used),
+        volumes: all.lines().map(|n| Volume { name: n.into(), used: !free.contains(&n) }).collect(),
+    })
+}
+
+fn parse_images(s: &str, used: &str) -> Vec<Image> {
+    let used: Vec<&str> = used.split_whitespace().collect();
+    s.lines()
+        .filter_map(|l| {
+            let j: serde_json::Value = serde_json::from_str(l).ok()?;
+            let g = |k: &str| j[k].as_str().unwrap_or("").to_string();
+            let (repo, tag, id) = (g("Repository"), g("Tag"), g("ID"));
+            let name = if repo == "<none>" { "Sans nom".into() } else if tag == "<none>" { repo } else { format!("{repo}:{tag}") };
+            Some(Image { used: used.contains(&id.as_str()), id, name, size: g("Size"), created: g("CreatedSince") })
+        })
+        .collect()
+}
+
+fn valid_image(s: &str) -> bool {
+    s.strip_prefix("sha256:").is_some_and(|h| h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// Supprime exactement ce qui est nommé. Sans « --force » : Docker refuse ce qui sert encore.
+pub fn delete(kind: &str, name: &str) -> Result<(), String> {
+    let (cmd, ok): (&[&str], bool) = match kind {
+        "container" => (&["rm"], valid_name(name)),
+        "image" => (&["rmi"], valid_image(name)),
+        "volume" => (&["volume", "rm"], valid_name(name)),
+        _ => (&[], false),
+    };
+    if !ok {
+        return Err("Élément Docker invalide.".into());
+    }
+    run(&[cmd, &[name]].concat()).map(drop)
 }
 
 fn host_ports(s: &str) -> Vec<u16> {
@@ -174,5 +244,43 @@ mod tests {
             assert!(set(bad, false).is_err());
         }
         assert!(valid_name("boutique-db-1"));
+        for (k, n) in [("image", "alpine"), ("image", "sha256:zz"), ("volume", "-f"), ("container", "a b"), ("system", "prune")] {
+            assert!(delete(k, n).unwrap_err().contains("invalide"), "{k} {n}");
+        }
+    }
+
+    #[test]
+    fn repere_les_images_utilisees() {
+        let v = parse_images(
+            "{\"ID\":\"sha256:a\",\"Repository\":\"redis\",\"Tag\":\"7\",\"Size\":\"40MB\"}\n{\"ID\":\"sha256:b\",\"Repository\":\"<none>\",\"Tag\":\"<none>\"}",
+            "sha256:a\n",
+        );
+        assert_eq!((v[0].name.as_str(), v[0].used), ("redis:7", true));
+        assert_eq!((v[1].name.as_str(), v[1].used), ("Sans nom", false));
+    }
+
+    /// À lancer avec Docker allumé : cargo test -- --ignored
+    #[test]
+    #[ignore]
+    fn cycle_reel_d_un_conteneur() {
+        let n = format!("portique-essai-{}", std::process::id());
+        run(&["pull", "-q", "alpine:3"]).unwrap();
+        run(&["create", "--name", &n, "-v", &format!("{n}:/d"), "-p", "127.0.0.1::80", "alpine:3", "sh", "-c", "echo pret; sleep 60"]).unwrap();
+        set(&n, true).unwrap();
+        let s = read();
+        let c = s.containers.iter().find(|c| c.name == n).unwrap();
+        assert!(c.running && c.ports.len() == 1, "{c:?}");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert_eq!(logs(&n).unwrap(), vec!["pret"]);
+        let st = storage().unwrap();
+        assert!(st.volumes.iter().any(|v| v.name == n && v.used));
+        assert!(st.images.iter().any(|i| i.name == "alpine:3" && i.used), "{:?}", st.images);
+        assert!(delete("container", &n).is_err(), "un conteneur en marche ne part pas");
+        assert!(delete("volume", &n).is_err(), "un volume utilisé ne part pas");
+        run(&["stop", "-t", "0", &n]).unwrap();
+        delete("container", &n).unwrap();
+        assert!(storage().unwrap().volumes.iter().any(|v| v.name == n && !v.used));
+        delete("volume", &n).unwrap();
+        assert!(!read().containers.iter().any(|c| c.name == n));
     }
 }

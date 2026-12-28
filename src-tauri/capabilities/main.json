@@ -6,6 +6,7 @@
     "allow-snapshot", "allow-add-project", "allow-update-project", "allow-remove-project",
     "allow-review-project", "allow-approve-project", "allow-start-project", "allow-stop-project",
     "allow-project-logs", "allow-free-port", "allow-set-service", "allow-set-container",
-    "allow-container-logs", "allow-open-docker", "allow-open-port", "allow-open-folder", "allow-journal"
+    "allow-container-logs", "allow-open-docker", "allow-open-port", "allow-open-folder", "allow-journal",
+    "allow-service-logs", "allow-docker-storage", "allow-docker-delete", "allow-list-packages", "allow-check-packages", "allow-search-packages", "allow-package-info", "allow-install-package", "allow-remove-package", "allow-forge-status", "allow-forge-connect", "allow-forge-cancel", "allow-forge-disconnect", "allow-forge-repos", "allow-forge-requests", "allow-forge-clone", "allow-open-page"
   ]
 }

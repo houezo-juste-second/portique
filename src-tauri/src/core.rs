@@ -651,11 +651,14 @@ impl Core {
     }
 
     fn ensure_docker(&self, run: &Run) -> Res<()> {
-        if self.refresh_docker().engine == "on" {
-            return Ok(());
+        match self.refresh_docker().engine.as_str() {
+            "on" => return Ok(()),
+            "starting" => run.step("Attente de Docker")?,
+            _ => {
+                run.step("Ouverture de Docker Desktop")?;
+                docker::open_desktop()?;
+            }
         }
-        run.step("Ouverture de Docker Desktop")?;
-        docker::open_desktop()?;
         let t = Instant::now();
         while t.elapsed() < Duration::from_secs(180) {
             thread::sleep(Duration::from_secs(2));
@@ -666,7 +669,7 @@ impl Core {
                 return Ok(());
             }
         }
-        Err("Docker ne répond pas après 3 minutes.".into())
+        Err("Docker ne répond pas après 3 minutes. Ouvre sa fenêtre pour voir ce qui le bloque.".into())
     }
 
     pub fn stop(&self, id: &str) -> Res<()> {
@@ -728,6 +731,19 @@ impl Core {
             Owner::Docker | Owner::Wsl => Err("Ce port appartient au moteur Docker ou à WSL. L'arrêter couperait tout le reste.".into()),
             Owner::System => Err("Ce port appartient à Windows. Portique n'y touche pas.".into()),
         }
+    }
+
+    /// Dossier d'un projet dont les commandes sont approuvées : condition pour modifier ses paquets.
+    pub fn trusted_dir(&self, id: &str) -> Res<(std::path::PathBuf, Detected)> {
+        let p = self.store.get(id)?;
+        let d = project::detect(Path::new(&p.dir));
+        if p.approved.as_deref() != Some(&project::review(&p, &d).fingerprint) {
+            return Err("Approuve d'abord les commandes de ce projet : clique sur « Lancer » dans Projets.".into());
+        }
+        if self.run_of(id).is_some_and(|r| r.active()) {
+            return Err("Arrête d'abord ce projet : ses paquets sont en cours d'utilisation.".into());
+        }
+        Ok((p.dir.into(), d))
     }
 
     pub fn set_container(&self, name: &str, start: bool) -> Res<()> {
