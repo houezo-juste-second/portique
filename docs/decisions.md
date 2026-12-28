@@ -28,6 +28,9 @@ Usage personnel, Windows 11. Ce document complète le cahier des charges 0.1 et 
 - Un projet ne démarre que si l'empreinte de ses scripts et de son fichier Compose est celle que tu as approuvée.
 - Un projet lancé et tous ses enfants sont dans un groupe Windows : ils s'arrêtent ensemble, y compris si Portique plante.
 - Un port de Docker, de WSL ou de Windows n'est jamais libéré en tuant son processus.
+- Un appel à Docker est abandonné s'il ne répond pas : 15 s pour lire, 90 s pour agir.
+- Les ports standards de bases et de files ne sont jamais interrogés en HTTP.
+- Si le moteur d'affichage plante, la fenêtre se recharge et les projets continuent.
 
 ## Limites connues
 - L'approbation couvre les commandes, pas le code qu'elles appellent : un projet lancé a tes droits.

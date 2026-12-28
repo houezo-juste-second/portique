@@ -285,6 +285,26 @@ fn show(app: &AppHandle) {
     }
 }
 
+/// Si le moteur d'affichage plante, la page se recharge : les projets, eux, tournent toujours.
+fn reload_after_crash(app: &tauri::App) -> tauri::Result<()> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED as EXITED;
+    let Some(w) = app.get_webview_window("main") else { return Ok(()) };
+    w.with_webview(|v| unsafe {
+        let Ok(web) = v.controller().CoreWebView2() else { return };
+        let on_fail = webview2_com::ProcessFailedEventHandler::create(Box::new(|web, args| {
+            let mut kind = Default::default();
+            if let (Some(web), Some(args)) = (web, args) {
+                args.ProcessFailedKind(&mut kind)?;
+                if kind == EXITED {
+                    web.Reload()?;
+                }
+            }
+            Ok(())
+        }));
+        let _ = web.add_ProcessFailed(&on_fail, &mut 0);
+    })
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if let Some(code) = win::elevated_main(&args) {
@@ -316,6 +336,7 @@ fn main() {
                 tray = tray.icon(i.clone());
             }
             tray.build(app)?;
+            reload_after_crash(app)?;
             Ok(())
         })
         // Tant qu'un projet tourne, fermer la fenêtre la range près de l'horloge.

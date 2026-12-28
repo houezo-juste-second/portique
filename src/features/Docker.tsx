@@ -8,6 +8,27 @@ interface Target { kind: "container" | "image" | "volume"; target: string; label
 
 const KIND = { container: "Conteneur arrêté", image: "Image inutilisée", volume: "Volume sans conteneur" };
 
+const UNITS: Record<string, [string, string]> = {
+  second: ["seconde", "secondes"], minute: ["minute", "minutes"], hour: ["heure", "heures"], day: ["jour", "jours"],
+  week: ["semaine", "semaines"], month: ["mois", "mois"], year: ["an", "ans"],
+};
+
+/** « Exited (0) 4 weeks ago » devient « Terminé il y a 4 semaines ». Une forme inconnue reste telle quelle. */
+function when(s: string): string {
+  const span = (t: string) => {
+    const x = t.replace(/^Less than an? (second)$/, "1 $1").replace(/^About an? /, "1 ").replace(/^About /, "").match(/^(\d+) (second|minute|hour|day|week|month|year)s?$/);
+    return x && `${x[1]} ${UNITS[x[2]][Number(x[1]) > 1 ? 1 : 0]}`;
+  };
+  const health: Record<string, string> = { healthy: ", en bonne santé", unhealthy: ", en mauvaise santé", "health: starting": ", vérification en cours" };
+  if (s === "Created") return "Jamais démarré";
+  const up = s.match(/^Up (.+?)(?: \((.+)\))?$/);
+  if (up && span(up[1]) && (!up[2] || health[up[2]])) return `Depuis ${span(up[1])}${up[2] ? health[up[2]] : ""}`;
+  const end = s.match(/^Exited \((\d+)\) (.+) ago$/);
+  if (end && span(end[2])) return `${end[1] === "0" ? "Terminé" : `Interrompu (code ${end[1]})`} il y a ${span(end[2])}`;
+  const old = s.match(/^(.+) ago$/);
+  return old && span(old[1]) ? `Il y a ${span(old[1])}` : s;
+}
+
 /** Rien n'est purgé en bloc : seuls les éléments cochés sont supprimés, un par un. */
 function Clean({ items, actions, reload }: { items: Target[]; actions: Actions; reload: () => void }) {
   // Les volumes contiennent des données : jamais cochés d'avance.
@@ -98,7 +119,7 @@ export function DockerView({ docker, actions }: { docker: Snapshot["docker"]; ac
     );
   }
   const items: Target[] = [
-    ...docker.containers.filter((c) => !c.running).map((c) => ({ kind: "container" as const, target: c.name, label: c.name, detail: c.status })),
+    ...docker.containers.filter((c) => !c.running).map((c) => ({ kind: "container" as const, target: c.name, label: c.name, detail: when(c.status) })),
     ...(storage?.images ?? []).filter((i) => !i.used).map((i) => ({ kind: "image" as const, target: i.id, label: i.name === "Sans nom" ? `Image ${i.id.slice(7, 19)}` : i.name, detail: i.size })),
     ...(storage?.volumes ?? []).filter((v) => !v.used).map((v) => ({ kind: "volume" as const, target: v.name, label: v.name, detail: "Contient des données" })),
   ];
@@ -117,7 +138,7 @@ export function DockerView({ docker, actions }: { docker: Snapshot["docker"]; ac
             {docker.containers.map((c) => (
               <tr key={c.id}>
                 <td><strong>{c.name}</strong><small>{c.image}</small></td>
-                <td><span className="state" data-state={c.running ? "running" : "stopped"}>{c.running ? "En marche" : "Arrêté"}</span><small>{c.status}</small></td>
+                <td><span className="state" data-state={c.running ? "running" : "stopped"}>{c.running ? "En marche" : "Arrêté"}</span><small>{when(c.status)}</small></td>
                 <td className="num">{c.ports.join(", ")}</td>
                 <td className="acts">
                   <button className="btn" onClick={() => setLogs(c.name)}>Journaux</button>
@@ -132,7 +153,7 @@ export function DockerView({ docker, actions }: { docker: Snapshot["docker"]; ac
       {tab === "images" && storage && (!storage.images.length ? <Empty title="Aucune image" /> : (
         <table>
           <thead><tr><th>Image</th><th>Taille</th><th>Créée</th><th>Utilisée</th></tr></thead>
-          <tbody>{storage.images.map((i) => <tr key={i.id + i.name}><td><strong>{i.name}</strong><small>{i.id.slice(7, 19)}</small></td><td>{i.size}</td><td>{i.created}</td><td>{i.used ? "Oui" : "Non"}</td></tr>)}</tbody>
+          <tbody>{storage.images.map((i) => <tr key={i.id + i.name}><td><strong>{i.name}</strong><small>{i.id.slice(7, 19)}</small></td><td>{i.size}</td><td>{when(i.created)}</td><td>{i.used ? "Oui" : "Non"}</td></tr>)}</tbody>
         </table>
       ))}
       {tab === "volumes" && storage && (!storage.volumes.length ? <Empty title="Aucun volume" /> : (

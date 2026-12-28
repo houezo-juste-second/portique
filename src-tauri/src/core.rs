@@ -340,7 +340,12 @@ impl Core {
         let scan = self.scan();
         let mut ports = scan.rows();
         for r in &mut ports {
-            if matches!(r.owner, Owner::App | Owner::Project { .. } | Owner::Container { .. }) {
+            let web = match &r.owner {
+                Owner::App | Owner::Project { .. } => !docker::speaks_raw(r.port),
+                Owner::Container { .. } => !scan.docker.containers.iter().any(|c| c.running && c.raw_ports.contains(&r.port)),
+                _ => false,
+            };
+            if web {
                 r.http = self.http_state(r.pid, r.port);
             }
         }
@@ -691,9 +696,8 @@ impl Core {
         if p.settings.compose {
             let d = project::detect(Path::new(&p.dir));
             if let (Some(f), "on") = (&d.compose_file, self.refresh_docker().engine.as_str()) {
-                use std::os::windows::process::CommandExt;
                 let mut c = docker::compose(Path::new(&p.dir), f).ok_or("Docker n'est pas installé.")?;
-                let o = c.arg("stop").stdin(Stdio::null()).creation_flags(win::NO_WINDOW).output().map_err(|e| e.to_string())?;
+                let o = docker::output(c.arg("stop"), docker::ACT)?;
                 self.refresh_docker();
                 if !o.status.success() {
                     return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
@@ -879,7 +883,7 @@ mod tests {
     fn attribue_les_ports_docker_et_postgres() {
         let proc = |n: &str, parent| Proc { name: n.into(), parent };
         let c = docker::Container {
-            id: "1".into(), name: "db".into(), image: "x".into(), running: true, status: "".into(), ports: vec![6379], compose_dir: None,
+            id: "1".into(), name: "db".into(), image: "x".into(), running: true, status: "".into(), ports: vec![6379], raw_ports: vec![6379], compose_dir: None,
         };
         let s = Scan {
             listeners: vec![],

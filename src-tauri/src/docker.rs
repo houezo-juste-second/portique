@@ -1,9 +1,15 @@
-//! Docker par son client officiel, avec des arguments fixes. Lecture, démarrage, arrêt, journaux : rien d'autre en V1.
+//! Docker par son client officiel, avec des arguments fixes et un délai maximal : le client peut attendre sans fin un moteur bloqué.
 
 use serde::Serialize;
+use std::io::Read;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+const READ: Duration = Duration::from_secs(15);
+pub const ACT: Duration = Duration::from_secs(90);
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -14,6 +20,9 @@ pub struct Container {
     pub running: bool,
     pub status: String,
     pub ports: Vec<u16>,
+    /// Ports du PC qui mènent à une base ou une file : jamais interrogés en HTTP.
+    #[serde(skip)]
+    pub raw_ports: Vec<u16>,
     /// Dossier du projet Compose, s'il y en a un.
     pub compose_dir: Option<String>,
 }
@@ -43,14 +52,53 @@ pub fn valid_name(s: &str) -> bool {
         && s.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
 }
 
-fn run(args: &[&str]) -> Result<String, String> {
-    let exe = exe().ok_or("Docker n'est pas installé.")?;
-    let out = Command::new(exe)
-        .args(args)
+/// Comme `Command::output`, mais abandonne après `limit`.
+pub fn output(cmd: &mut Command, limit: Duration) -> Result<Output, String> {
+    let mut child = cmd
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .creation_flags(crate::win::NO_WINDOW)
-        .output()
+        .spawn()
         .map_err(|e| e.to_string())?;
+    let end = Instant::now() + limit;
+    let drain = |mut r: Box<dyn Read + Send>| {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut b = Vec::new();
+            let _ = r.read_to_end(&mut b);
+            let _ = tx.send(b);
+        });
+        rx
+    };
+    let (out, err) = (drain(Box::new(child.stdout.take().unwrap())), drain(Box::new(child.stderr.take().unwrap())));
+    let left = || end.saturating_duration_since(Instant::now());
+    let done = (|| {
+        let (stdout, stderr) = (out.recv_timeout(left()).ok()?, err.recv_timeout(left()).ok()?);
+        loop {
+            if let Some(status) = child.try_wait().ok()? {
+                return Some(Output { status, stdout, stderr });
+            }
+            if left().is_zero() {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    })();
+    done.ok_or_else(|| {
+        let _ = child.kill();
+        let _ = child.wait();
+        "Docker ne répond pas. Actualise dans un instant pour voir l'état réel.".into()
+    })
+}
+
+fn run(args: &[&str]) -> Result<String, String> {
+    run_for(args, READ)
+}
+
+fn run_for(args: &[&str], limit: Duration) -> Result<String, String> {
+    let exe = exe().ok_or("Docker n'est pas installé.")?;
+    let out = output(Command::new(exe).args(args), limit)?;
     if !out.status.success() {
         let e = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(if e.is_empty() { "Docker a refusé l'action.".into() } else { e });
@@ -79,13 +127,15 @@ fn parse(s: &str) -> Vec<Container> {
         .filter_map(|l| {
             let j: serde_json::Value = serde_json::from_str(l).ok()?;
             let g = |k: &str| j[k].as_str().unwrap_or("").to_string();
+            let pairs = host_ports(&g("Ports"));
             Some(Container {
                 id: g("ID"),
                 name: g("Names").split(',').next()?.to_string(),
                 image: g("Image"),
                 running: g("State") == "running",
                 status: g("Status"),
-                ports: host_ports(&g("Ports")),
+                ports: pairs.iter().map(|p| p.0).collect(),
+                raw_ports: pairs.iter().filter(|p| speaks_raw(p.1)).map(|p| p.0).collect(),
                 compose_dir: g("Labels")
                     .split_once("com.docker.compose.project.working_dir=")
                     .map(|(_, r)| r.split(',').next().unwrap_or("").to_string()),
@@ -163,17 +213,24 @@ pub fn delete(kind: &str, name: &str) -> Result<(), String> {
     if !ok {
         return Err("Élément Docker invalide.".into());
     }
-    run(&[cmd, &[name]].concat()).map(drop)
+    run_for(&[cmd, &[name]].concat(), ACT).map(drop)
 }
 
-fn host_ports(s: &str) -> Vec<u16> {
+/// Ports standards de protocoles qui ne sont pas du HTTP. Redis y verrait une attaque.
+pub fn speaks_raw(port: u16) -> bool {
+    matches!(port, 1433 | 1521 | 3306 | 5432 | 5672 | 6379 | 9042 | 9092 | 11211 | 27017..=27019)
+}
+
+/// Port du PC et port du conteneur correspondant.
+fn host_ports(s: &str) -> Vec<(u16, u16)> {
     let mut v = Vec::new();
     for part in s.split(", ") {
-        let Some((host, _)) = part.split_once("->") else { continue };
+        let Some((host, target)) = part.split_once("->") else { continue };
         let range = host.rsplit(':').next().unwrap_or("");
         let (a, b) = range.split_once('-').unwrap_or((range, range));
         if let (Ok(a), Ok(b)) = (a.parse::<u16>(), b.parse::<u16>()) {
-            v.extend(a..=b);
+            let first = target.split(['-', '/']).next().and_then(|t| t.parse::<u16>().ok()).unwrap_or(0);
+            v.extend((a..=b).map(|p| (p, first.saturating_add(p - a))));
         }
     }
     v.sort();
@@ -185,7 +242,7 @@ pub fn set(name: &str, start: bool) -> Result<(), String> {
     if !valid_name(name) {
         return Err("Nom de conteneur invalide.".into());
     }
-    run(&[if start { "start" } else { "stop" }, name]).map(drop)
+    run_for(&[if start { "start" } else { "stop" }, name], ACT).map(drop)
 }
 
 pub fn logs(name: &str) -> Result<Vec<String>, String> {
@@ -193,12 +250,7 @@ pub fn logs(name: &str) -> Result<Vec<String>, String> {
         return Err("Nom de conteneur invalide.".into());
     }
     let exe = exe().ok_or("Docker n'est pas installé.")?;
-    let o = Command::new(exe)
-        .args(["logs", "--tail", "400", name])
-        .stdin(Stdio::null())
-        .creation_flags(crate::win::NO_WINDOW)
-        .output()
-        .map_err(|e| e.to_string())?;
+    let o = output(Command::new(exe).args(["logs", "--tail", "400", name]), READ)?;
     let text = [o.stdout, o.stderr].concat();
     Ok(String::from_utf8_lossy(&text).lines().map(str::to_string).collect())
 }
@@ -224,8 +276,9 @@ mod tests {
 
     #[test]
     fn lit_les_ports_publies() {
-        assert_eq!(host_ports("0.0.0.0:5432->5432/tcp, [::]:5432->5432/tcp, 6379/tcp"), vec![5432]);
-        assert_eq!(host_ports("0.0.0.0:3000-3002->3000-3002/tcp"), vec![3000, 3001, 3002]);
+        assert_eq!(host_ports("0.0.0.0:5432->5432/tcp, [::]:5432->5432/tcp, 6379/tcp"), vec![(5432, 5432)]);
+        assert_eq!(host_ports("127.0.0.1:47391->6379/tcp"), vec![(47391, 6379)]);
+        assert_eq!(host_ports("0.0.0.0:3000-3002->3000-3002/tcp"), vec![(3000, 3000), (3001, 3001), (3002, 3002)]);
         assert!(host_ports("").is_empty());
     }
 
@@ -259,12 +312,22 @@ mod tests {
         assert_eq!((v[1].name.as_str(), v[1].used), ("Sans nom", false));
     }
 
+    #[test]
+    fn un_client_bloque_est_abandonne() {
+        let t = Instant::now();
+        assert!(output(Command::new("ping").args(["-n", "30", "127.0.0.1"]), Duration::from_millis(400)).is_err());
+        assert!(t.elapsed() < Duration::from_secs(5));
+        // Une sortie plus grande que le tampon du tube ne doit pas bloquer non plus.
+        let o = output(Command::new("cmd").args(["/c", "for /L %i in (1,1,9000) do @echo ligne de remplissage %i"]), ACT).unwrap();
+        assert!(o.status.success() && o.stdout.len() > 200_000, "{}", o.stdout.len());
+    }
+
     /// À lancer avec Docker allumé : cargo test -- --ignored
     #[test]
     #[ignore]
     fn cycle_reel_d_un_conteneur() {
         let n = format!("portique-essai-{}", std::process::id());
-        run(&["pull", "-q", "alpine:3"]).unwrap();
+        run_for(&["pull", "-q", "alpine:3"], ACT).unwrap();
         run(&["create", "--name", &n, "-v", &format!("{n}:/d"), "-p", "127.0.0.1::80", "alpine:3", "sh", "-c", "echo pret; sleep 60"]).unwrap();
         set(&n, true).unwrap();
         let s = read();

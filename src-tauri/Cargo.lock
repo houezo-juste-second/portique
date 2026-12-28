@@ -2518,7 +2518,7 @@ dependencies = [
 
 [[package]]
 name = "portique"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "dunce",
  "native-tls",
@@ -2531,6 +2531,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "ureq",
+ "webview2-com",
  "windows-sys 0.61.2",
 ]
 
