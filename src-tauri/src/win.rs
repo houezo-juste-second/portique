@@ -373,8 +373,38 @@ pub fn services() -> Vec<Service> {
     out
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ServiceAction {
+    Start,
+    Stop,
+    Restart,
+}
+
+impl ServiceAction {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Stop => "stop",
+            Self::Restart => "restart",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        [Self::Start, Self::Stop, Self::Restart].into_iter().find(|a| a.word() == s)
+    }
+}
+
+pub fn control_service(name: &str, action: ServiceAction) -> Result<(), u32> {
+    match action {
+        ServiceAction::Start => switch_service(name, true),
+        ServiceAction::Stop => switch_service(name, false),
+        ServiceAction::Restart => switch_service(name, false).and_then(|_| switch_service(name, true)),
+    }
+}
+
 /// Démarre ou arrête un service de développement et attend le résultat. Renvoie un code d'erreur Windows.
-pub fn control_service(name: &str, start: bool) -> Result<(), u32> {
+fn switch_service(name: &str, start: bool) -> Result<(), u32> {
     if !is_dev_service(name) {
         return Err(ERROR_INVALID_PARAMETER);
     }
@@ -490,13 +520,13 @@ fn service_error(code: u32) -> String {
 }
 
 /// Essaie sans privilège, puis demande l'autorisation Windows pour cette seule action.
-pub fn set_service(name: &str, start: bool) -> Result<(), String> {
-    match control_service(name, start) {
+pub fn set_service(name: &str, action: ServiceAction) -> Result<(), String> {
+    match control_service(name, action) {
         Err(ERROR_ACCESS_DENIED) => {}
         r => return r.map_err(service_error),
     }
     // `name` est déjà validé par control_service : ni espace, ni guillemet.
-    let args = format!("--elevated-service {} {}", if start { "start" } else { "stop" }, name);
+    let args = format!("--elevated-service {} {}", action.word(), name);
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let (verb, file, args) = (wide("runas"), wide(&exe.to_string_lossy()), wide(&args));
     unsafe {
@@ -510,7 +540,7 @@ pub fn set_service(name: &str, start: bool) -> Result<(), String> {
             return Err(service_error(GetLastError()));
         }
         let h = Handle(i.hProcess);
-        if WaitForSingleObject(h.0, 45_000) != WAIT_OBJECT_0 {
+        if WaitForSingleObject(h.0, 75_000) != WAIT_OBJECT_0 {
             return Err(service_error(ERROR_SERVICE_REQUEST_TIMEOUT));
         }
         let mut code = 0;
@@ -524,9 +554,8 @@ pub fn elevated_main(args: &[String]) -> Option<i32> {
     if args.get(1).map(String::as_str) != Some("--elevated-service") {
         return None;
     }
-    let code = match (args.len(), args.get(2).map(String::as_str), args.get(3)) {
-        (4, Some("start"), Some(n)) => control_service(n, true),
-        (4, Some("stop"), Some(n)) => control_service(n, false),
+    let code = match (args.len(), args.get(2).and_then(|a| ServiceAction::parse(a)), args.get(3)) {
+        (4, Some(a), Some(n)) => control_service(n, a),
         _ => Err(ERROR_INVALID_PARAMETER),
     };
     Some(code.err().unwrap_or(0) as i32)
@@ -585,7 +614,7 @@ mod tests {
         }
         for bad in ["", "WinDefend", "mongodb & calc", "redis\" x", "redis x", "../redis", "LanmanServer", "redis\0"] {
             assert!(!is_dev_service(bad), "{bad}");
-            assert_eq!(control_service(bad, false), Err(ERROR_INVALID_PARAMETER));
+            assert_eq!(control_service(bad, ServiceAction::Stop), Err(ERROR_INVALID_PARAMETER));
         }
         assert!(services().len() > 20);
     }
@@ -598,6 +627,8 @@ mod tests {
             &["p", "--elevated-service"][..],
             &["p", "--elevated-service", "delete", "MongoDB"],
             &["p", "--elevated-service", "stop", "WinDefend"],
+            &["p", "--elevated-service", "restart", "WinDefend"],
+            &["p", "--elevated-service", "Restart", "MongoDB"],
             &["p", "--elevated-service", "stop", "MongoDB", "extra"],
         ] {
             assert_eq!(elevated_main(&a(bad)), Some(ERROR_INVALID_PARAMETER as i32));

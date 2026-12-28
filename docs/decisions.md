@@ -21,7 +21,9 @@ Usage personnel, Windows 11. Ce document complète le cahier des charges 0.1 et 
 - **Docker :** pas de `prune`. Seuls les éléments cochés partent, sans `--force`. Les volumes ne sont jamais cochés d'avance.
 - **Paquets :** scripts d'installation jamais exécutés, éditeur et version affichés avant, projet approuvé exigé. yarn n'est pas pris en charge.
 - **Dépôts :** connexion par code d'appareil, en lecture seule. Chaque utilisateur crée sa propre application : aucun secret n'est livré avec Portique. Les jetons sont dans le Gestionnaire d'identification de Windows. Pour cloner, le jeton passe à git par l'environnement et n'est proposé qu'au serveur de la forge.
-- **Journaux de services :** MongoDB et PostgreSQL. Windows peut réserver ceux de PostgreSQL aux administrateurs.
+- **Journaux de services :** MongoDB, PostgreSQL, Redis, Memurai et Valkey. Windows peut réserver ceux de PostgreSQL aux administrateurs.
+
+- **Audit :** `npm run app:build` contrôle d'abord les dépendances npm et les crates Rust compilées pour Windows, auprès du registre npm et d'OSV.dev, qui reprend la base RustSec. Une faille connue, ou l'absence de réseau, arrête la construction. Une crate seulement signalée comme non maintenue ne l'arrête pas.
 
 ## Garanties
 - Chaque commande de l'interface est autorisée une par une dans `capabilities/main.json`. Pas de plugin shell.

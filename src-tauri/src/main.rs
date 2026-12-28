@@ -114,9 +114,13 @@ fn free_port(c: C, port: u16, pid: u32, started_at: String) -> Res<()> {
 }
 
 #[tauri::command(async)]
-fn set_service(c: C, service: String, start: bool) -> Res<()> {
-    let action = if start { "Démarrer le service" } else { "Arrêter le service" };
-    logged(&c, action, &service, win::set_service(&service, start))
+fn set_service(c: C, service: String, action: win::ServiceAction) -> Res<()> {
+    let label = match action {
+        win::ServiceAction::Start => "Démarrer le service",
+        win::ServiceAction::Stop => "Arrêter le service",
+        win::ServiceAction::Restart => "Redémarrer le service",
+    };
+    logged(&c, label, &service, win::set_service(&service, action))
 }
 
 #[tauri::command(async)]

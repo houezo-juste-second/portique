@@ -9,6 +9,7 @@ npm install
 npm run app          # développement
 npm run app:build    # installateur, dans src-tauri/target/release/bundle/nsis
 npm run test:core    # tests du cœur Rust
+npm run audit        # failles connues des dépendances npm et Rust
 npm run dev          # interface seule, avec des données de démonstration
 ```
 

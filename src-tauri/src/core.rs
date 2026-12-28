@@ -573,7 +573,7 @@ impl Core {
             let up = win::services().iter().any(|x| x.name == *name && x.state == "running");
             if !up {
                 run.step(format!("Démarrage de {name}"))?;
-                let r = win::set_service(name, true);
+                let r = win::set_service(name, win::ServiceAction::Start);
                 self.store.log("Démarrer le service", name, &r);
                 r?;
             }
@@ -731,7 +731,7 @@ impl Core {
             Owner::App => win::kill(pid, started_at.parse().map_err(|_| "Date de démarrage invalide.")?),
             Owner::Project { id, .. } => self.stop(&id),
             Owner::Container { name } => self.set_container(&name, false),
-            Owner::Service { name, .. } => win::set_service(&name, false),
+            Owner::Service { name, .. } => win::set_service(&name, win::ServiceAction::Stop),
             Owner::Docker | Owner::Wsl => Err("Ce port appartient au moteur Docker ou à WSL. L'arrêter couperait tout le reste.".into()),
             Owner::System => Err("Ce port appartient à Windows. Portique n'y touche pas.".into()),
         }

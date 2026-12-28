@@ -18,7 +18,13 @@ function build(s: Snapshot, a: Actions): Item[] {
     items.push({ label: `Régler ${p.name}`, hint: "Projet", go: () => a.select(p.id, "settings") });
   }
   for (const r of s.ports) if (canFree(r.owner)) items.push({ label: `Libérer le port ${r.port}`, hint: ownerText(r.owner, r.process), go: () => a.free(r) });
-  for (const x of s.services) items.push({ label: `${x.state === "running" ? "Arrêter" : "Démarrer"} ${x.label}`, hint: "Service", go: () => { a.run(() => api.setService(x.name, x.state !== "running")); } });
+  for (const x of s.services) {
+    const service = (label: string, action: "start" | "stop" | "restart") => items.push({ label: `${label} ${x.label}`, hint: "Service", go: () => { a.run(() => api.setService(x.name, action)); } });
+    if (x.state === "running") {
+      service("Arrêter", "stop");
+      service("Redémarrer", "restart");
+    } else service("Démarrer", "start");
+  }
   for (const c of s.docker.containers) items.push({ label: `${c.running ? "Arrêter" : "Démarrer"} ${c.name}`, hint: "Conteneur", go: () => { a.run(() => api.setContainer(c.name, !c.running)); } });
   items.push({ label: "Ajouter un projet", hint: "", go: a.add });
   for (const [v, l] of [["projects", "les projets"], ["ports", "les ports"], ["services", "les services"], ["docker", "Docker"], ["packages", "les paquets"], ["forges", "les dépôts GitHub et GitLab"], ["journal", "le journal"]] as [View, string][])

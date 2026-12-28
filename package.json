@@ -1,14 +1,15 @@
 {
   "name": "portique",
   "private": true,
-  "version": "1.1.1",
+  "version": "1.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "app": "tauri dev",
-    "app:build": "tauri build",
-    "test:core": "cargo test --manifest-path src-tauri/Cargo.toml"
+    "app:build": "npm run audit && tauri build",
+    "test:core": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "audit": "npm audit && node scripts/audit-rust.mjs"
   },
   "dependencies": {
     "@fontsource/barlow": "^6.0.1",
