@@ -123,8 +123,8 @@ export type Start = { kind: "new" } | { kind: "resume" | "fork" | "move"; sessio
 export type Place = { kind: "own" | "pick" } | { kind: "project"; id: string } | { kind: "session"; session: string };
 
 export type Level = "auto" | "ask" | "off";
-export interface Prefs { clone: Level; packages: Level; gentle: boolean; notify: boolean; close: "auto" | "tray" | "quit"; opens: LinkTarget | null }
-export const PREFS: Prefs = { clone: "auto", packages: "auto", gentle: false, notify: true, close: "auto", opens: null };
+export interface Prefs { clone: Level; packages: Level; gentle: boolean; notify: "always" | "away" | "off"; close: "auto" | "tray" | "quit"; opens: LinkTarget | null }
+export const PREFS: Prefs = { clone: "auto", packages: "auto", gentle: false, notify: "always", close: "auto", opens: null };
 export interface System { autostart: boolean; honey: boolean }
 
 export interface Release { version: string; notes: string }
@@ -245,6 +245,7 @@ export const api = {
   cloneStart: (source: CloneSource, check: boolean, thorough: boolean) => call<boolean>("clone_start", { source, check, thorough }),
   prefs: () => call<Prefs>("get_prefs"),
   setPrefs: (prefs: Prefs) => call<void>("set_prefs", { prefs }),
+  tryNotification: () => call<void>("try_notification"),
   system: () => call<System>("system"),
   setAutostart: (on: boolean) => call<void>("set_autostart", { on }),
   cloneDecide: (answer: "keep" | "drop" | "deep") => call<void>("clone_decide", { answer }),

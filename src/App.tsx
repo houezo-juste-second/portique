@@ -38,9 +38,9 @@ export interface Actions {
 export const VIEWS: [View, string][] = [["projects", "Projets"], ["claude", "Claude"], ["ports", "Ports"], ["services", "Services"], ["docker", "Docker"], ["packages", "Paquets"], ["forges", "Dépôts"], ["journal", "Journal"]];
 export const TABS: [Tab, string][] = [["claude", "Claude"], ["output", "Sortie"], ["commands", "Commandes"], ["git", "Git"], ["settings", "Réglages"]];
 
-export interface Look { veil: number; size: number; usage: boolean; order: View[]; hidden: View[]; start: View | "last"; tab: Tab }
+export interface Look { veil: number; size: number; usage: boolean; order: View[]; hidden: View[]; start: View | "last"; tab: Tab; reopen: "ask" | "auto" | "off" }
 /** Réglages d'affichage. Le voile garde le texte lisible sur le port, d'où son minimum. */
-export const LOOK: Look = { veil: 80, size: 14, usage: true, order: VIEWS.map((v) => v[0]), hidden: [], start: "projects", tab: "claude" };
+export const LOOK: Look = { veil: 80, size: 14, usage: true, order: VIEWS.map((v) => v[0]), hidden: [], start: "projects", tab: "claude", reopen: "ask" };
 const readLook = (): Look => {
   try {
     const l: Look = { ...LOOK, ...JSON.parse(localStorage.getItem("apparence") ?? "{}") };
@@ -98,9 +98,20 @@ export function App() {
     return () => { live = false; clearTimeout(timer); };
   }, [refresh]);
 
-  useEffect(() => { api.prefs().then(setPrefs, () => {}); }, []);
   useEffect(() => { if (view !== "settings") localStorage.setItem("derniere-page", view); }, [view]);
-  useEffect(() => { api.lostSessions().then(setLost, () => {}); }, []);
+  // L'ancien Claude peut mettre du temps à se fermer : tant qu'il vit, sa session n'est pas proposée. On regarde donc plusieurs fois.
+  const settled = useRef(look.reopen === "off");
+  useEffect(() => {
+    if (settled.current) { api.forgetLost().catch(() => {}); return; }
+    const end = Date.now() + 120000;
+    const ask = async () => {
+      if (!settled.current) setLost(await api.lostSessions().catch(() => []));
+      if (settled.current || Date.now() > end) clearInterval(t);
+    };
+    const t = setInterval(ask, 2000);
+    ask();
+    return () => clearInterval(t);
+  }, []);
 
   useEffect(() => {
     document.documentElement.style.setProperty("--voile", `${look.veil}%`);
@@ -162,10 +173,20 @@ export function App() {
   };
   const reopen = async () => {
     const all = lost;
+    settled.current = true;
     setLost([]);
     for (const s of all) await startClaude({ kind: "resume", session: s.id }, { kind: "own" });
     setView("claude");
   };
+  const ready = snap != null;
+  // Au tout premier instant, le cœur n'est pas encore prêt et refuserait : on attend sa première réponse.
+  useEffect(() => { if (ready) api.prefs().then(setPrefs, (e) => setError(String(e))); }, [ready]);
+  // Un court délai laisse à toutes les sessions perdues le temps d'apparaître.
+  useEffect(() => {
+    if (look.reopen !== "auto" || !ready || !lost.length || settled.current) return;
+    const t = setTimeout(reopen, 2500);
+    return () => clearTimeout(t);
+  }, [lost.length, ready]);
   // Après un rechargement, on retrouve les sessions restées ouvertes.
   const shownTerm = snap?.terminals.some((t) => t.id === term) ? term : snap?.terminals[0]?.id ?? null;
   const waiting = snap?.terminals.filter((t) => t.news && !t.over).length ?? 0;
@@ -207,7 +228,7 @@ export function App() {
           {error && <div className="error"><span>{error}</span><button className="quiet" onClick={() => setError(null)}>Fermer</button></div>}
           {lost.length > 0 && (
             <div className="lost"><span>{lost.length > 1 ? `${lost.length} sessions Claude étaient ouvertes` : `La session « ${lost[0].title} » était ouverte`} quand Portique s'est arrêté.</span>
-              <button className="btn go" onClick={reopen}>{lost.length > 1 ? "Les rouvrir" : "La rouvrir"}</button><button className="quiet" onClick={() => { setLost([]); api.forgetLost(); }}>Non merci</button></div>
+              <button className="btn go" onClick={reopen}>{lost.length > 1 ? "Les rouvrir" : "La rouvrir"}</button><button className="quiet" onClick={() => { settled.current = true; setLost([]); api.forgetLost(); }}>Non merci</button></div>
           )}
         </div>
         {!snap ? <section className="pan"><p className="loading">Lecture de la machine…</p></section>

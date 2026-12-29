@@ -226,14 +226,15 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .update { justify-content: center; padding-block: 7px; flex: none !important; height: auto; background: var(--jaune); color: var(--sur-jaune); font-size: 14px; font-weight: 600; line-height: 1.25; text-align: center; }
 .update:hover { background: var(--jaune-fort); }
 .notes { max-height: 34vh; overflow-y: auto; white-space: pre-line; }
-.prefs { max-width: 820px; }
-.prefs > h2 { padding: 22px 0 6px; font-size: 19px; font-weight: 600; } .prefs > header + h2 { padding-top: 0; }
-.setting { display: flex; justify-content: space-between; align-items: center; gap: 28px; min-height: 52px; padding: 8px 0; border-bottom: 1px solid var(--trait); }
+.groups { columns: 2 400px; column-gap: 48px; }
+.groups > section { break-inside: avoid; padding-bottom: 28px; }
+.groups h2 { padding-bottom: 6px; font-size: 19px; font-weight: 600; }
+.setting { display: flex; justify-content: space-between; align-items: center; gap: 20px; min-height: 52px; padding: 8px 0; border-bottom: 1px solid var(--trait); }
 .setting > span:first-child { min-width: 0; font-weight: 500; }
-.setting > select, .setting > .slide { flex: 0 1 330px; width: 330px; min-width: 0; }
+.setting > select, .setting > .slide { flex: 0 0 min(240px, 46%); width: auto; min-width: 0; }
 .setting.top { align-items: flex-start; }
 .prefs .warn { padding: 8px 0; font-size: 14px; }
-.order { list-style: none; flex: 0 1 330px; padding: 0; }
+.order { list-style: none; flex: 0 0 min(240px, 46%); padding: 0; }
 .order li { display: flex; align-items: center; gap: 2px; min-height: 36px; }
 .order .check { flex: 1; } .order .quiet { padding: 0 7px; } .order .icon { display: block; width: 18px; height: 18px; }
 [role="switch"] { appearance: none; position: relative; flex: none; width: 44px; height: 26px; border-radius: 13px; background: var(--clair-2); cursor: pointer; }

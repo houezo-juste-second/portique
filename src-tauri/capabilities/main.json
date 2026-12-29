@@ -8,7 +8,7 @@
     "allow-project-logs", "allow-free-port", "allow-set-service", "allow-set-container",
     "allow-container-logs", "allow-open-docker", "allow-open-folder", "allow-link-choices", "allow-open-link", "allow-journal",
     "allow-service-logs", "allow-docker-storage", "allow-docker-delete", "allow-list-packages", "allow-check-packages", "allow-search-packages", "allow-package-info", "allow-install-package", "allow-remove-package", "allow-forge-status", "allow-forge-connect", "allow-forge-cancel", "allow-forge-disconnect", "allow-forge-repos", "allow-forge-requests", "allow-open-page",
-    "allow-clone-start", "allow-clone-decide", "allow-clone-cancel", "allow-run-script", "allow-stop-script", "allow-system", "allow-set-autostart", "allow-get-prefs", "allow-set-prefs", "allow-set-link-target", "allow-git-changes", "allow-git-save", "allow-git-sync", "allow-claude-lost", "allow-claude-forget", "allow-terminal-read", "allow-update-check", "allow-update-install",
+    "allow-clone-start", "allow-clone-decide", "allow-clone-cancel", "allow-run-script", "allow-stop-script", "allow-system", "allow-try-notification", "allow-set-autostart", "allow-get-prefs", "allow-set-prefs", "allow-set-link-target", "allow-git-changes", "allow-git-save", "allow-git-sync", "allow-claude-lost", "allow-claude-forget", "allow-terminal-read", "allow-update-check", "allow-update-install",
     "allow-claude-sessions", "allow-claude-account", "allow-claude-start", "allow-open-session-folder", "allow-terminal-attach", "allow-terminal-write", "allow-terminal-resize", "allow-terminal-close"
   ]
 }

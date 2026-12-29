@@ -37,8 +37,8 @@ Usage personnel, Windows 11. Ce document complète le cahier des charges 0.1 et 
 - **Paquets npm :** nom et version comparés aux malwares connus d'OSV.dev, par HoneyClone, avant l'installation. Sans réseau ou sans HoneyClone, l'installation continue.
 - **Commandes :** l'interface renvoie le texte qu'elle a montré ; s'il a changé, rien n'est lancé.
 - **Git :** jamais d'envoi forcé, récupération seulement sans fusion. Un fichier qui ressemble à un secret n'est jamais coché d'avance.
-- **Signaux de Claude :** hooks `Stop` et `Notification` ajoutés aux seules sessions lancées par Portique. Notification Windows si la fenêtre n'est pas sous les yeux.
-- **Reprise :** les sessions ouvertes sont notées dans `sessions-ouvertes.json`. Celles fermées par toi, ou par `/exit`, n'y restent pas.
+- **Signaux de Claude :** hooks `Stop` et `Notification` ajoutés aux seules sessions lancées par Portique. Notification Windows, toujours par défaut (1.6.1).
+- **Reprise :** les sessions ouvertes sont notées dans `sessions-ouvertes.json`. Celles fermées par toi, ou par `/exit`, n'y restent pas. Au démarrage, Portique les cherche pendant deux minutes : l'ancien Claude peut finir de se fermer après l'ouverture du nouveau Portique.
 
 - **Mises à jour :** lues sur la page GitHub du projet, installées seulement après un clic. Le fichier est refusé si sa signature ne correspond pas à la clé publique de `tauri.conf.json`. La clé privée vit dans `%USERPROFILE%\.portique-cle`, hors du dépôt ; `npm run publier` l'utilise sans l'afficher. Si elle est perdue, les Portique installés n'accepteront plus de mise à jour.
 

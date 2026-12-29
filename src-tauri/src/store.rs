@@ -153,11 +153,11 @@ mod tests {
         .unwrap();
         assert!(s.edit(|v| { v.clear(); Err::<(), _>("non".to_string()) }).is_err());
         s.log("test", "a", &Ok(()));
-        s.set_prefs(Prefs { notify: false, ..s.prefs() }).unwrap();
+        s.set_prefs(Prefs { gentle: true, ..s.prefs() }).unwrap();
         let s = Store::open(&d).unwrap();
         assert_eq!(s.projects.lock().unwrap().len(), 1);
         assert_eq!(s.journal().len(), 1);
-        assert!(!s.prefs().notify);
+        assert!(s.prefs().gentle);
         fs::write(d.join("projets.json"), "{oups").unwrap();
         assert!(Store::open(&d).unwrap().projects.lock().unwrap().is_empty());
         assert!(fs::read_dir(&d).unwrap().flatten().any(|f| f.file_name().to_string_lossy().contains("abime")));

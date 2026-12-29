@@ -38,6 +38,35 @@ pub enum Close {
     Quit,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase", from = "OldNotify")]
+pub enum Notify {
+    #[default]
+    Always,
+    /// Seulement si Portique n'est pas devant.
+    Away,
+    Off,
+}
+
+/// La 1.6 n'avait que « oui » et « non ».
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum OldNotify {
+    Bool(bool),
+    Text(String),
+}
+
+impl From<OldNotify> for Notify {
+    fn from(o: OldNotify) -> Self {
+        match o {
+            OldNotify::Bool(false) => Notify::Off,
+            OldNotify::Text(t) if t == "off" => Notify::Off,
+            OldNotify::Text(t) if t == "away" => Notify::Away,
+            _ => Notify::Always,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Prefs {
@@ -45,7 +74,7 @@ pub struct Prefs {
     pub packages: Level,
     /// Une seule machine isolée à la fois : plus lent, moins de mémoire.
     pub gentle: bool,
-    pub notify: bool,
+    pub notify: Notify,
     pub close: Close,
     /// Où ouvrir un site, sauf choix propre au projet.
     pub opens: Option<Target>,
@@ -53,7 +82,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { clone: Level::Auto, packages: Level::Auto, gentle: false, notify: true, close: Close::Auto, opens: None }
+        Prefs { clone: Level::Auto, packages: Level::Auto, gentle: false, notify: Notify::Always, close: Close::Auto, opens: None }
     }
 }
 
@@ -95,6 +124,10 @@ mod tests {
         assert!(Level::Auto.wants(false) && Level::Ask.wants(true) && !Level::Ask.wants(false) && !Level::Off.wants(true));
         let p: Prefs = serde_json::from_str(r#"{"clone":"off","inconnu":1}"#).unwrap();
         assert_eq!(p, Prefs { clone: Level::Off, ..Default::default() });
+        for (old, new) in [("false", Notify::Off), ("true", Notify::Always), ("\"away\"", Notify::Away), ("\"off\"", Notify::Off)] {
+            assert_eq!(serde_json::from_str::<Prefs>(&format!(r#"{{"notify":{old}}}"#)).unwrap().notify, new);
+        }
+        assert_eq!(serde_json::to_string(&Notify::Away).unwrap(), "\"away\"");
     }
 
     #[test]

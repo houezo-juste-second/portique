@@ -33,6 +33,7 @@ export function SettingsView({ look, setLook, prefs, setPrefs, check }: {
   const [links, setLinks] = useState<LinkChoice[]>([]);
   const [link, setLink] = useState(() => JSON.stringify(defaultLink().target));
   const [said, setSaid] = useState("");
+  const [tried, setTried] = useState("");
   const [sure, setSure] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -54,13 +55,15 @@ export function SettingsView({ look, setLook, prefs, setPrefs, check }: {
     try { setSaid((await check()) ? "" : "Portique est à jour."); } catch (e) { setSaid(String(e)); }
   };
   const auto = async (on: boolean) => { setError(null); try { await api.setAutostart(on); setSys(await api.system()); } catch (e) { setError(String(e)); } };
-  const reset = () => { setLook(LOOK); setDefaultLink(null); setLink(JSON.stringify(defaultLink().target)); save({ clone: "auto", packages: "auto", gentle: false, notify: true, close: "auto", opens: null }); setSure(false); };
+  const reset = () => { setLook(LOOK); setDefaultLink(null); setLink(JSON.stringify(defaultLink().target)); save({ clone: "auto", packages: "auto", gentle: false, notify: "always", close: "auto", opens: null }); setSure(false); };
 
   return (
     <section className="page prefs">
       <header><h1>Paramètres</h1></header>
       {error && <p className="bad" role="alert">{error}</p>}
 
+      <div className="groups">
+      <section>
       <h2>Affichage</h2>
       <Slide label="Décor" ends={["Discret", "Très visible"]} min={0} max={23} value={95 - look.veil} text={`Voile à ${look.veil} %`} onChange={(v) => setLook({ ...look, veil: 95 - v })} />
       <Slide label="Texte du terminal" ends={["Petit", "Grand"]} min={12} max={20} value={look.size} text={`${look.size} pixels`} onChange={(size) => setLook({ ...look, size })} />
@@ -76,29 +79,37 @@ export function SettingsView({ look, setLook, prefs, setPrefs, check }: {
           ))}
         </ul>
       </div>
-
+      </section>
+      <section>
       <h2>Démarrage</h2>
       <Switch label="Ouvrir avec Windows" hint="Portique démarre rangé près de l'horloge." value={sys?.autostart ?? false} onChange={auto} />
+      <Choice<Look["reopen"]> label="Sessions Claude restées ouvertes" hint="Quand Portique s'est arrêté ou mis à jour." value={look.reopen} options={[["ask", "Proposer de les rouvrir"], ["auto", "Les rouvrir seules"], ["off", "Ne rien faire"]]} onChange={(reopen) => setLook({ ...look, reopen })} />
       <Choice<View | "last"> label="Première page" value={look.start} options={[["last", "La dernière ouverte"], ...VIEWS.filter(([v]) => !look.hidden.includes(v))]} onChange={(start) => setLook({ ...look, start })} />
       <Choice<Tab> label="Premier onglet d'un projet" value={look.tab} options={TABS} onChange={(tab) => setLook({ ...look, tab })} />
-
+      </section>
+      <section>
       <h2>Comportement</h2>
       <Choice label="Ouvrir les sites dans" hint="Un choix fait dans un projet reste prioritaire." value={link} options={(links.length ? links : [{ ...defaultLink(), ready: true }]).map((c) => [JSON.stringify(c.target), c.label])}
         onChange={(v) => { const c = links.find((x) => JSON.stringify(x.target) === v); if (c) { setLink(v); setDefaultLink({ target: c.target, label: c.label }); save({ opens: c.target }); } }} />
-      <Choice label="Fermer la fenêtre" hint="Rangé, Portique continue près de l'horloge." value={prefs.close} options={[["auto", "Ranger si quelque chose tourne"], ["tray", "Toujours ranger"], ["quit", "Tout arrêter et quitter"]]} onChange={(close) => save({ close })} />
-      <Switch label="Notifications de Claude" hint="Quand il a fini ou attend ton accord, si Portique n'est pas sous tes yeux." value={prefs.notify} onChange={(notify) => save({ notify })} />
-
+      <Choice label="Fermer la fenêtre" hint="« Au besoin » : reste près de l'horloge si un projet ou Claude tourne." value={prefs.close} options={[["auto", "Ranger au besoin"], ["tray", "Toujours ranger"], ["quit", "Tout arrêter et quitter"]]} onChange={(close) => save({ close })} />
+      <Choice label="Notifications de Claude" hint="Quand il a fini ou attend ton accord." value={prefs.notify} options={[["always", "Toujours"], ["away", "Si Portique n'est pas devant"], ["off", "Jamais"]]} onChange={(notify) => save({ notify })} />
+      {prefs.notify !== "off" && <div className="setting"><span>Essayer une notification<small role="status">{tried}</small></span><button className="btn" onClick={() => { setTried("Regarde en bas à droite de l'écran."); api.tryNotification().catch((e) => setTried(String(e))); }}>Essayer</button></div>}
+      </section>
+      <section>
       <h2>HoneyClone</h2>
       {sys && !sys.honey && <p className="warn">HoneyClone est introuvable sur cette machine. Un clonage te demandera ton avis, et les paquets ne seront pas vérifiés.</p>}
       <Choice label="Avant de garder un dépôt cloné" hint="Lit le code sans l'exécuter. Quelques secondes pour un projet ordinaire." value={prefs.clone} options={LEVELS} onChange={(clone) => save({ clone })} />
       {prefs.clone === "off" && <p className="warn">Un dépôt dangereux arrivera chez toi sans avertissement.</p>}
       <Choice label="Avant d'installer un paquet" hint="Compare le paquet aux malwares connus. Environ deux secondes." value={prefs.packages} options={LEVELS} onChange={(packages) => save({ packages })} />
       <Switch label="Machine isolée économe" hint="Un seul essai à la fois : plus long, mais ton ordinateur reste fluide." value={prefs.gentle} onChange={(gentle) => save({ gentle })} />
-
+      </section>
+      <section>
       <h2>Portique</h2>
       <div className="setting"><span>Version {__VERSION__}<small role="status">{said}</small></span><button className="btn" onClick={ask}>Chercher une mise à jour</button></div>
       <div className="setting"><span>Réglages d'origine<small>Tes projets et tes sessions ne changent pas.</small></span>
         {sure ? <span className="row"><button className="btn stop" onClick={reset}>Remettre à zéro</button><button className="btn" onClick={() => setSure(false)}>Garder</button></span> : <button className="btn" onClick={() => setSure(true)}>Remettre…</button>}
+      </div>
+      </section>
       </div>
     </section>
   );

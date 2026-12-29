@@ -541,25 +541,41 @@ fn terminal_close(k: K, id: u32) -> Res<()> {
     k.close(id)
 }
 
-/// Prévient quand Claude a fini ou attend, seulement si la fenêtre n'est pas sous les yeux.
+/// Prévient quand Claude a fini ou attend, selon le réglage.
 fn announce(app: &AppHandle, id: u32, news: claude::News, title: &str) {
-    use tauri_winrt_notification::Toast;
     let Some(w) = app.get_webview_window("main") else { return };
-    if w.is_focused().unwrap_or(false) || !app.state::<Arc<Core>>().store.prefs().notify {
-        return;
+    let here = w.is_focused().unwrap_or(false);
+    match app.state::<Arc<Core>>().store.prefs().notify {
+        prefs::Notify::Off => return,
+        prefs::Notify::Away if here => return,
+        _ => {}
     }
-    let _ = w.request_user_attention(Some(tauri::UserAttentionType::Informational));
+    if !here {
+        let _ = w.request_user_attention(Some(tauri::UserAttentionType::Informational));
+    }
     let head = if news == claude::News::Ask { "Claude attend ton accord" } else { "Claude a fini" };
+    let _ = toast(app, head, title, Some(id));
+}
+
+fn toast(app: &AppHandle, head: &str, text: &str, id: Option<u32>) -> Res<()> {
     let a = app.clone();
-    let _ = Toast::new(&app.config().identifier)
+    tauri_winrt_notification::Toast::new(&app.config().identifier)
         .title(head)
-        .text1(title)
+        .text1(text)
         .on_activated(move |_| {
-            a.state::<Arc<Claude>>().want(id);
+            if let Some(id) = id {
+                a.state::<Arc<Claude>>().want(id);
+            }
             show(&a);
             Ok(())
         })
-        .show();
+        .show()
+        .map_err(|e| format!("Windows a refusé la notification : {e}"))
+}
+
+#[tauri::command(async)]
+fn try_notification(app: AppHandle) -> Res<()> {
+    toast(&app, "Claude a fini", "Voici à quoi ressemblera une notification.", None)
 }
 
 fn watch_claude(app: AppHandle) {
@@ -682,7 +698,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             snapshot, add_project, update_project, remove_project, review_project, approve_project, start_project,
             stop_project, project_logs, free_port, set_service, set_container, container_logs, open_docker,
-            open_folder, link_choices, open_link, journal, service_logs, docker_storage, docker_delete, list_packages, check_packages, search_packages, package_info, install_package, remove_package, forge_status, forge_connect, forge_cancel, forge_disconnect, forge_repos, forge_requests, open_page, clone_start, clone_decide, clone_cancel, run_script, stop_script, system, set_autostart, get_prefs, set_prefs, set_link_target, git_changes, git_save, git_sync, claude_lost, claude_forget, terminal_read, update::update_check, update::update_install,
+            open_folder, link_choices, open_link, journal, service_logs, docker_storage, docker_delete, list_packages, check_packages, search_packages, package_info, install_package, remove_package, forge_status, forge_connect, forge_cancel, forge_disconnect, forge_repos, forge_requests, open_page, clone_start, clone_decide, clone_cancel, run_script, stop_script, system, try_notification, set_autostart, get_prefs, set_prefs, set_link_target, git_changes, git_save, git_sync, claude_lost, claude_forget, terminal_read, update::update_check, update::update_install,
             claude_sessions, claude_account, claude_start, open_session_folder, terminal_attach, terminal_write, terminal_resize, terminal_close
         ])
         .run(tauri::generate_context!())

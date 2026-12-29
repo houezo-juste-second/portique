@@ -68,7 +68,7 @@ export function attach(id: number, onData: (b: Uint8Array) => void) {
   say(id, "\u001b[38;2;215;119;87m ▐▛███▜▌\u001b[0m   \u001b[1mClaude Code\u001b[0m\r\n\u001b[38;2;215;119;87m▝▜█████▛▘\u001b[0m  \u001b[90mC:\\dev\\boutique\u001b[0m\r\n\r\n\u001b[32m●\u001b[0m Lecture de \u001b[1mpanier.ts\u001b[0m\r\n\u001b[31m- const total = 0\u001b[0m\r\n\u001b[34m+ const total = somme(articles)\u001b[0m\r\n\r\n> ");
 }
 
-let prefs: unknown = { clone: "auto", packages: "auto", gentle: false, notify: true, close: "auto", opens: null };
+let prefs: unknown = { clone: "auto", packages: "auto", gentle: false, notify: "always", close: "auto", opens: null };
 let autostart = false;
 export async function update(step: (n: number) => void) { for (const n of [10, 45, 80]) { step(n); await wait(400); } throw "Mise à jour refusée : sa signature n'est pas la bonne."; }
 
@@ -81,7 +81,7 @@ export async function answer(cmd: string, a: any): Promise<unknown> {
     case "link_choices": return [{ target: { kind: "default" }, label: "Navigateur par défaut", ready: true }, { target: { kind: "chrome" }, label: "Chrome", ready: true }, { target: { kind: "edge" }, label: "Edge", ready: true },
       { target: { kind: "avd", name: "Pixel_4" }, label: "Pixel 4", ready: false }, { target: { kind: "device", serial: "ABC1" }, label: "Pixel 8", ready: true }];
     case "open_link": await wait(a.target.kind === "avd" ? 1500 : 50); document.body.dataset.opened = `${document.body.dataset.opened ?? ""}${a.url} ${JSON.stringify(a.target)}\n`; return;
-    case "claude_lost": return new URLSearchParams(location.search).has("coupure") ? sessions.slice(0, 1).concat(sessions[3]) : [];
+    case "claude_lost": if (new URLSearchParams(location.search).get("coupure") === "tard" && performance.now() < 7000) { if (performance.now() < 3000) throw "pas prêt"; return []; } return new URLSearchParams(location.search).has("coupure") ? sessions.slice(0, 1).concat(sessions[3]) : [];
     case "terminal_read": s.terminals.forEach((t) => { if (t.id === a.id) t.news = null; }); return;
     case "git_changes": return a.id !== "boutique" ? [] : [{ path: "src/panier.ts", from: null, state: "changed", secret: false }, { path: "src/composants/ligne-du-panier.tsx", from: null, state: "new", secret: false }, { path: ".env.local", from: null, state: "new", secret: true }, { path: "src/ancien.ts", from: null, state: "deleted", secret: false }];
     case "git_save": await wait(500); document.body.dataset.saved = JSON.stringify(a.paths); p!.git!.changed = 1; p!.git!.ahead++; return;
