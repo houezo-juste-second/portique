@@ -1,4 +1,5 @@
 // Construit, signe et publie une version sur GitHub : npm run publier -- "Ce qui change"
+// Sous Windows, npm coupe un texte de plusieurs lignes : écris « | » pour aller à la ligne.
 // La clé de signature reste dans %USERPROFILE%\.portique-cle et n'est jamais affichée.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -9,7 +10,7 @@ const run = (exe, args, env) => execFileSync(exe, args, { stdio: "inherit", env:
 const read = (exe, args) => execFileSync(exe, args, { encoding: "utf8" }).trim();
 const stop = (m) => { console.error(m); process.exit(1); };
 
-const notes = process.argv[2]?.trim();
+const notes = process.argv[2]?.split("|").map((l) => l.trim()).join("\n").trim();
 const only = process.argv.includes("--sans-construire");
 if (!notes) stop('Décris la version : npm run publier -- "Ce qui change"');
 const { version } = JSON.parse(readFileSync("package.json", "utf8"));

@@ -550,8 +550,11 @@ fn show(app: &AppHandle) {
 }
 
 /// Si le moteur d'affichage plante, la page se recharge : les projets, eux, tournent toujours.
-fn reload_after_crash(app: &tauri::App) -> tauri::Result<()> {
-    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED as EXITED;
+/// La page, qui vient seulement de Portique, peut aussi lire le presse-papiers pour coller d'un clic droit.
+fn prepare_view(app: &tauri::App) -> tauri::Result<()> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ as READ, COREWEBVIEW2_PERMISSION_STATE_ALLOW as ALLOW, COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED as EXITED,
+    };
     let Some(w) = app.get_webview_window("main") else { return Ok(()) };
     w.with_webview(|v| unsafe {
         let Ok(web) = v.controller().CoreWebView2() else { return };
@@ -566,6 +569,17 @@ fn reload_after_crash(app: &tauri::App) -> tauri::Result<()> {
             Ok(())
         }));
         let _ = web.add_ProcessFailed(&on_fail, &mut 0);
+        let on_ask = webview2_com::PermissionRequestedEventHandler::create(Box::new(|_, args| {
+            let mut kind = Default::default();
+            if let Some(args) = args {
+                args.PermissionKind(&mut kind)?;
+                if kind == READ {
+                    args.SetState(ALLOW)?;
+                }
+            }
+            Ok(())
+        }));
+        let _ = web.add_PermissionRequested(&on_ask, &mut 0);
     })
 }
 
@@ -608,7 +622,7 @@ fn main() {
                 tray = tray.icon(i.clone());
             }
             tray.build(app)?;
-            reload_after_crash(app)?;
+            prepare_view(app)?;
             watch_claude(app.handle().clone());
             if let Some(h) = app.get_webview_window("main").and_then(|w| w.hwnd().ok()) {
                 win::tint_title_bar(h.0);

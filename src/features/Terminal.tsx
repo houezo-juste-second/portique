@@ -20,6 +20,41 @@ const screens = new Map<number, Screen>();
 /** Taille du dernier terminal affiché, pour que Claude démarre déjà à la bonne largeur. */
 export const lastSize = { cols: 100, rows: 30 };
 
+function copy(term: Xterm) {
+  navigator.clipboard.writeText(term.getSelection()).catch(() => {});
+  term.clearSelection();
+}
+
+/** Souris comme dans PowerShell : glisser sélectionne, clic droit copie ou colle. */
+function mouse(term: Xterm, el: HTMLElement) {
+  // Claude peut capter la souris, et la sélection ne serait plus copiable. xterm la garde pour lui avec Maj :
+  // on fait comme si la touche était enfoncée. La molette reste à Claude, ainsi que Alt + clic.
+  el.addEventListener("mousedown", (e) => {
+    if (e.button !== 0 || e.shiftKey || e.altKey || e.ctrlKey || term.modes.mouseTrackingMode === "none") return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    const { clientX, clientY, screenX, screenY, detail, buttons } = e;
+    e.target!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window, shiftKey: true, button: 0, buttons, clientX, clientY, screenX, screenY, detail }));
+    term.focus();
+  }, true);
+  for (const type of ["mousedown", "mouseup"] as const) el.addEventListener(type, (e) => { if (e.button === 2) e.stopImmediatePropagation(); }, true);
+  el.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (term.hasSelection()) copy(term);
+    else navigator.clipboard.readText().then((t) => { if (t) term.paste(t); }, () => {});
+    term.focus();
+  }, true);
+  // Copie demandée par Claude lui-même. Il peut écrire dans le presse-papiers, jamais le lire.
+  term.parser.registerOscHandler(52, (data) => {
+    const text = data.slice(data.indexOf(";") + 1);
+    if (text && text !== "?" && text.length < 1_400_000) {
+      try { navigator.clipboard.writeText(new TextDecoder().decode(Uint8Array.from(atob(text), (c) => c.charCodeAt(0)))).catch(() => {}); } catch { /* texte mal codé */ }
+    }
+    return true;
+  });
+}
+
 function create(id: number, size: number, onError: (e: string) => void): Screen {
   const term = new Xterm({
     theme: THEME, allowTransparency: true, fontFamily: '"Cascadia Mono", Consolas, monospace', fontWeightBold: 700, fontSize: size, lineHeight: 1.15, scrollback: 5000,
@@ -42,7 +77,7 @@ function create(id: number, size: number, onError: (e: string) => void): Screen 
     }
     if (!e.ctrlKey || e.altKey) return true;
     if (key === "c" && term.hasSelection()) {
-      if (e.type === "keydown") { navigator.clipboard.writeText(term.getSelection()); term.clearSelection(); }
+      if (e.type === "keydown") copy(term);
       e.preventDefault();
       return false;
     }
@@ -51,6 +86,7 @@ function create(id: number, size: number, onError: (e: string) => void): Screen 
   });
   const el = document.createElement("div");
   el.className = "xterm-host";
+  mouse(term, el);
   const s = { term, fit, el };
   screens.set(id, s);
   api.attach(id, (b) => term.write(b)).catch((e) => onError(String(e)));

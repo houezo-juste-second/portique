@@ -1,6 +1,6 @@
 [package]
 name = "portique"
-version = "1.5.0"
+version = "1.5.1"
 edition = "2021"
 description = "Projets, ports, services et conteneurs du poste de développement"
 
