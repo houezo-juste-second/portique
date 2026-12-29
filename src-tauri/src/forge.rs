@@ -496,7 +496,8 @@ mod tests {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
         thread::spawn(move || {
-            for (code, body) in replies {
+            let mut replies = replies.into_iter().peekable();
+            while let Some(&(code, body)) = replies.peek() {
                 let (mut s, _) = l.accept().unwrap();
                 let mut req = String::new();
                 let mut b = [0u8; 4096];
@@ -508,6 +509,11 @@ mod tests {
                         break;
                     }
                 }
+                // Un Portique ouvert sur la même machine visite chaque nouveau port : ce n'est pas notre demande.
+                if req.starts_with("HEAD ") || req.is_empty() {
+                    continue;
+                }
+                replies.next();
                 log.lock().unwrap().push(req);
                 let _ = write!(s, "HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
             }
@@ -560,6 +566,7 @@ mod tests {
             (200, r#"{"device_code":"d","user_code":"U","verification_uri":"x","interval":0}"#),
             (400, r#"{"error":"access_denied"}"#),
         ]);
+        assert!(!crate::core::is_http(url.rsplit(':').next().unwrap().parse().unwrap()), "une visite ne consomme aucune réponse");
         let f = Forge::at(Kind::Gitlab, &url, &url, "Portique-test/refus");
         f.connect("abcdefgh").unwrap();
         assert!(matches!(wait(&f), Status::Disconnected { message: Some(m) } if m.contains("refusé")));
