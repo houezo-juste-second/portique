@@ -112,6 +112,7 @@ const PATHS = {
   more: "M5 12h.01M12 12h.01M19 12h.01",
   open: "M10 5H5v14h14v-5M13 4h7v7M20 4l-9 9",
   down: "M6 9l6 6 6-6",
+  up: "M6 15l6-6 6 6",
   globe: "M12 3a9 9 0 1 0 .1 0M3 12h18M12 3c-5 5-5 13 0 18M12 3c5 5 5 13 0 18",
   phone: "M7 3h10v18H7zM11 18h2",
   copy: "M9 9h11v11H9zM15 9V4H4v11h5",
@@ -123,7 +124,7 @@ const PATHS = {
   packages: "M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8",
   forges: "M7 8v8M7 4a2 2 0 1 0 .1 0M7 16a2 2 0 1 0 .1 0M17 5a2 2 0 1 0 .1 0M17 9c0 4-4 4-10 4",
   journal: "M6 3h12v18H6zM9 8h6M9 12h6M9 16h3",
-  look: "M4 7h9M17 7h3M15 5a2 2 0 1 0 .1 0M4 17h3M11 17h9M9 15a2 2 0 1 0 .1 0",
+  settings: "M4 7h9M17 7h3M15 5a2 2 0 1 0 .1 0M4 17h3M11 17h9M9 15a2 2 0 1 0 .1 0",
 };
 export function Icon({ name }: { name: keyof typeof PATHS }) {
   return <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d={PATHS[name]} /></svg>;

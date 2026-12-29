@@ -42,6 +42,8 @@ Usage personnel, Windows 11. Ce document complète le cahier des charges 0.1 et 
 
 - **Mises à jour :** lues sur la page GitHub du projet, installées seulement après un clic. Le fichier est refusé si sa signature ne correspond pas à la clé publique de `tauri.conf.json`. La clé privée vit dans `%USERPROFILE%\.portique-cle`, hors du dépôt ; `npm run publier` l'utilise sans l'afficher. Si elle est perdue, les Portique installés n'accepteront plus de mise à jour.
 
+- **Paramètres (1.6) :** affichage retenu par l'interface ; HoneyClone, notifications, fermeture et site par défaut dans `reglages.json`, relus par le cœur. HoneyClone a trois niveaux par action : automatique (par défaut), demander, désactivé. Pas de couleurs libres : le texte doit rester lisible sur le décor.
+
 ## Garanties
 - Chaque commande de l'interface est autorisée une par une dans `capabilities/main.json`. Pas de plugin shell.
 - Un projet ne démarre que si l'empreinte de ses scripts et de son fichier Compose est celle que tu as approuvée.

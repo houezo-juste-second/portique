@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import type { Actions, Tab } from "../App";
+import { TABS, type Actions, type Tab } from "../App";
 import { api, type Project, type Settings, type Snapshot } from "../ipc/client";
 import { More, Split, Splitter, useSize } from "../Layout";
 import { Empty, Icon, Output } from "../ui";
@@ -159,8 +159,6 @@ function SettingsForm({ p, snap, actions }: { p: Project; snap: Snapshot; action
     </form>
   );
 }
-
-const TABS: [Tab, string][] = [["claude", "Claude"], ["output", "Sortie"], ["commands", "Commandes"], ["git", "Git"], ["settings", "Réglages"]];
 
 export function ProjectsView({ snap, selected, tab, setTab, desk, find, actions }: { snap: Snapshot; selected: string | null; tab: Tab; setTab: (t: Tab) => void; desk: Desk; find: ReactNode; actions: Actions }) {
   if (!snap.projects.length) {

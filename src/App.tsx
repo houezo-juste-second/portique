@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { api, type CloneSource, type Place, type PortRow, type Project, type Session, type Snapshot, type Start } from "./ipc/client";
+import { api, PREFS, type CloneSource, type Place, type Prefs, type PortRow, type Project, type Session, type Snapshot, type Start } from "./ipc/client";
 import { ClaudeCorner, ClaudeView, lastSize } from "./features/Claude";
 import { CloneHost } from "./features/Clone";
 import { ConflictDialog, FreeDialog, ReviewDialog } from "./features/Dialogs";
@@ -12,11 +12,12 @@ import { Palette } from "./features/Palette";
 import { PortsView } from "./features/Ports";
 import { ProjectsView } from "./features/Projects";
 import { ServicesView } from "./features/Services";
+import { SettingsView } from "./features/Settings";
 import { Scene } from "./Scene";
 import { UpdateDialog, useUpdate } from "./features/Update";
-import { Icon, Modal } from "./ui";
+import { Icon } from "./ui";
 
-export type View = "projects" | "claude" | "ports" | "services" | "docker" | "packages" | "forges" | "journal";
+export type View = "projects" | "claude" | "ports" | "services" | "docker" | "packages" | "forges" | "journal" | "settings";
 export type Tab = "claude" | "output" | "commands" | "git" | "settings";
 type Ask = { kind: "review" | "conflict"; project: Project } | { kind: "free"; row: PortRow } | null;
 
@@ -34,45 +35,35 @@ export interface Actions {
   claude: (p: Project) => void;
 }
 
-const VIEWS: [View, string][] = [["projects", "Projets"], ["claude", "Claude"], ["ports", "Ports"], ["services", "Services"], ["docker", "Docker"], ["packages", "Paquets"], ["forges", "Dépôts"], ["journal", "Journal"]];
-/** Réglages d'apparence : le voile garde le texte lisible sur le port, d'où son minimum. */
-const LOOK = { veil: 80, size: 14 };
-type Look = typeof LOOK;
-const readLook = (): Look => { try { return { ...LOOK, ...JSON.parse(localStorage.getItem("apparence") ?? "{}") }; } catch { return LOOK; } };
+export const VIEWS: [View, string][] = [["projects", "Projets"], ["claude", "Claude"], ["ports", "Ports"], ["services", "Services"], ["docker", "Docker"], ["packages", "Paquets"], ["forges", "Dépôts"], ["journal", "Journal"]];
+export const TABS: [Tab, string][] = [["claude", "Claude"], ["output", "Sortie"], ["commands", "Commandes"], ["git", "Git"], ["settings", "Réglages"]];
 
-function LookDialog({ look, setLook, check, onClose }: { look: Look; setLook: (l: Look) => void; check: () => Promise<unknown>; onClose: () => void }) {
-  const [said, setSaid] = useState("");
-  const ask = async () => {
-    setSaid("Recherche…");
-    try { if (await check()) onClose(); else setSaid("Portique est à jour."); } catch (e) { setSaid(String(e)); }
-  };
-  return (
-    <Modal title="Apparence" onClose={onClose} className="look">
-      <h2>Apparence</h2>
-      <label className="field">Décor
-        <input type="range" min={0} max={23} value={95 - look.veil} aria-valuetext={`Voile à ${look.veil} %`} onChange={(e) => setLook({ ...look, veil: 95 - Number(e.target.value) })} />
-        <span className="ends"><small>Discret</small><small>Très visible</small></span>
-      </label>
-      <label className="field">Texte du terminal
-        <input type="range" min={12} max={20} value={look.size} aria-valuetext={`${look.size} pixels`} onChange={(e) => setLook({ ...look, size: Number(e.target.value) })} />
-        <span className="ends"><small>Petit</small><small>Grand</small></span>
-      </label>
-      <div className="row version"><span>Version {__VERSION__}</span><button className="quiet" onClick={ask}>Chercher une mise à jour</button><small role="status">{said}</small></div>
-      <footer><button className="btn" onClick={() => setLook(LOOK)}>Remettre par défaut</button><button className="btn go" onClick={onClose}>Terminé</button></footer>
-    </Modal>
-  );
-}
+export interface Look { veil: number; size: number; usage: boolean; order: View[]; hidden: View[]; start: View | "last"; tab: Tab }
+/** Réglages d'affichage. Le voile garde le texte lisible sur le port, d'où son minimum. */
+export const LOOK: Look = { veil: 80, size: 14, usage: true, order: VIEWS.map((v) => v[0]), hidden: [], start: "projects", tab: "claude" };
+const readLook = (): Look => {
+  try {
+    const l: Look = { ...LOOK, ...JSON.parse(localStorage.getItem("apparence") ?? "{}") };
+    // Une page ajoutée par une nouvelle version rejoint la liste au lieu de disparaître.
+    const known = l.order.filter((v) => LOOK.order.includes(v));
+    return { ...l, order: [...known, ...LOOK.order.filter((v) => !known.includes(v))], hidden: l.hidden.filter((v) => v !== "projects") };
+  } catch { return LOOK; }
+};
+const firstView = (l: Look): View => {
+  const v = l.start === "last" ? localStorage.getItem("derniere-page") as View | null : l.start;
+  return v && LOOK.order.includes(v) && !l.hidden.includes(v) ? v : "projects";
+};
 
 export function App() {
   const [snap, setSnap] = useState<Snapshot | null>(null);
-  const [view, setView] = useState<View>("projects");
+  const [look, setLook] = useState<Look>(readLook);
+  const [view, setView] = useState<View>(() => firstView(look));
   const [selected, setSelected] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>("claude");
+  const [tab, setTab] = useState<Tab>(look.tab);
   const [error, setError] = useState<string | null>(null);
   const [ask, setAsk] = useState<Ask>(null);
   const [palette, setPalette] = useState(false);
-  const [look, setLook] = useState<Look>(readLook);
-  const [looking, setLooking] = useState(false);
+  const [prefs, setPrefs] = useState<Prefs>(PREFS);
   const [list, setList] = useState(true);
   const [claudeDir, setClaudeDir] = useState("");
   const [term, setTerm] = useState<number | null>(null);
@@ -81,6 +72,8 @@ export function App() {
   const { found: release, check } = useUpdate();
   const [updating, setUpdating] = useState(false);
   const turn = useRef(0);
+
+  const shown = look.order.filter((v) => !look.hidden.includes(v));
 
   const refresh = useCallback(async () => {
     const mine = ++turn.current;
@@ -105,6 +98,8 @@ export function App() {
     return () => { live = false; clearTimeout(timer); };
   }, [refresh]);
 
+  useEffect(() => { api.prefs().then(setPrefs, () => {}); }, []);
+  useEffect(() => { if (view !== "settings") localStorage.setItem("derniere-page", view); }, [view]);
   useEffect(() => { api.lostSessions().then(setLost, () => {}); }, []);
 
   useEffect(() => {
@@ -116,12 +111,12 @@ export function App() {
     const key = (e: KeyboardEvent) => {
       if (!e.ctrlKey || e.altKey) return;
       if (e.key.toLowerCase() === "k") { e.preventDefault(); if (!document.querySelector("dialog.modal[open]:not(.palette)")) setPalette((x) => !x); }
-      const v = VIEWS[Number(e.key) - 1];
-      if (v) { e.preventDefault(); setView(v[0]); }
+      const v = shown[Number(e.key) - 1];
+      if (v) { e.preventDefault(); setView(v); }
     };
     addEventListener("keydown", key);
     return () => removeEventListener("keydown", key);
-  }, []);
+  }, [look]);
 
   const run = useCallback(async (f: () => Promise<unknown>) => {
     setError(null);
@@ -183,7 +178,7 @@ export function App() {
     ports: snap?.ports.filter((r) => r.owner.kind !== "system").length || null,
     services: snap?.services.filter((s) => s.state === "running").length || null,
     docker: snap?.docker.containers.filter((c) => c.running).length || null,
-    packages: null, forges: null, journal: null,
+    packages: null, forges: null, journal: null, settings: null,
   };
 
   const desk = { term: shownTerm, setTerm, start: startClaude, size: look.size, list, setList };
@@ -194,7 +189,7 @@ export function App() {
     <div className="app">
       <Scene />
       <nav className="quay" aria-label="Sections">
-        {VIEWS.map(([id, label], i) => (
+        {shown.map((id, i) => [id, VIEWS.find((v) => v[0] === id)![1], i] as const).map(([id, label, i]) => (
           <button key={id} className="nav" aria-current={view === id ? "page" : undefined} title={`${label}, Ctrl+${i + 1}`} onClick={() => setView(id)}>
             <Icon name={id} /><span>{label}</span>
             {counts[id] != null && <b className="count" data-news={(id === "claude" && waiting > 0) || undefined} title={id === "ports" ? "Hors ports de Windows" : id === "claude" && waiting ? "Une session a fini ou t'attend" : "En marche"}>{counts[id]}</b>}
@@ -202,8 +197,8 @@ export function App() {
         ))}
         <div className="quay-end">
           {release && <button className="nav update" onClick={() => setUpdating(true)}>Version {release.version} disponible</button>}
-          <ClaudeCorner usage={snap?.usage ?? null} onOpen={() => setView("claude")} />
-          <button className="nav" title={active + talking > 0 ? "Apparence. Fermer la fenêtre laisse tout tourner, près de l'horloge." : "Apparence"} onClick={() => setLooking(true)}><Icon name="look" /><span>Apparence</span></button>
+          {look.usage && <ClaudeCorner usage={snap?.usage ?? null} onOpen={() => setView("claude")} />}
+          <button className="nav" aria-current={view === "settings" ? "page" : undefined} onClick={() => setView("settings")}><Icon name="settings" /><span>Paramètres</span></button>
         </div>
       </nav>
 
@@ -221,14 +216,14 @@ export function App() {
           : page(view === "ports" ? <PortsView rows={snap.ports} actions={actions} />
             : view === "services" ? <ServicesView services={snap.services} ports={snap.ports} actions={actions} />
             : view === "docker" ? <DockerView docker={snap.docker} actions={actions} />
-            : view === "packages" ? <PackagesView projects={snap.projects} actions={actions} />
+            : view === "packages" ? <PackagesView level={prefs.packages} projects={snap.projects} actions={actions} />
             : view === "forges" ? <ForgesView actions={actions} />
+            : view === "settings" ? <SettingsView look={look} setLook={setLook} prefs={prefs} setPrefs={async (p) => { const old = prefs; setPrefs(p); try { await api.setPrefs(p); } catch (e) { setPrefs(old); throw e; } }} check={async () => { const r = await check(); if (r) setUpdating(true); return r; }} />
             : <JournalView />)}
       </main>
 
       <LinkHost run={run} />
-      <CloneHost view={snap?.clone ?? null} ask={cloning} setAsk={setCloning} actions={actions} />
-      {looking && <LookDialog look={look} setLook={setLook} check={async () => { const r = await check(); if (r) setUpdating(true); return r; }} onClose={() => setLooking(false)} />}
+      <CloneHost level={prefs.clone} view={snap?.clone ?? null} ask={cloning} setAsk={setCloning} actions={actions} />
       {updating && release && <UpdateDialog release={release} onClose={() => setUpdating(false)} busy={[...(snap?.projects ?? []).filter((p) => p.phase.kind === "running" || p.tasks.some((t) => t.phase.kind === "running")).map((p) => p.name), ...(talking ? [talking > 1 ? `${talking} sessions Claude, à rouvrir ensuite` : "ta session Claude, à rouvrir ensuite"] : [])]} />}
       {palette && snap && <Palette snap={snap} actions={actions} resume={resume} onClose={() => setPalette(false)} />}
       {ask?.kind === "review" && <ReviewDialog project={ask.project} onClose={() => setAsk(null)} onApproved={() => { setAsk(null); afterReview(ask.project); }} />}

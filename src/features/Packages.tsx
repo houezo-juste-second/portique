@@ -1,24 +1,25 @@
 import { useEffect, useRef, useState } from "react";
 import type { Actions } from "../App";
-import { api, type Found, type Package, type PackageInfo, type Project } from "../ipc/client";
+import { api, type Found, type Level, type Package, type PackageInfo, type Project } from "../ipc/client";
 import { Confirm, Empty, Modal } from "../ui";
 
 const RISK: Record<string, string> = { info: "Faille mineure", low: "Faille mineure", moderate: "Faille moyenne", high: "Faille grave", critical: "Faille critique" };
 const size = (n: number) => n < 1e6 ? `${Math.ceil(n / 1e3)} Ko` : `${(n / 1e6).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} Mo`;
 const major = (v: string) => v.split(".")[0] === "0" ? v.split(".").slice(0, 2).join(".") : v.split(".")[0];
 
-function Install({ project, name, version, current, dev: wasDev, onClose, onDone, actions }: {
-  project: Project; name: string; version: string; current?: string | null; dev?: boolean; onClose: () => void; onDone: () => void; actions: Actions;
+function Install({ level, project, name, version, current, dev: wasDev, onClose, onDone, actions }: {
+  level: Level; project: Project; name: string; version: string; current?: string | null; dev?: boolean; onClose: () => void; onDone: () => void; actions: Actions;
 }) {
   const [info, setInfo] = useState<PackageInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dev, setDev] = useState(wasDev ?? false);
   const [busy, setBusy] = useState(false);
+  const [check, setCheck] = useState(true);
   useEffect(() => { api.packageInfo(name, version).then(setInfo, (e) => setError(String(e))); }, [name, version]);
   const go = async () => {
     setBusy(true);
     setError(null);
-    try { await api.installPackage(project.id, name, version, dev); onDone(); }
+    try { await api.installPackage(project.id, name, version, dev, check); onDone(); }
     catch (e) { setError(String(e)); setBusy(false); }
   };
   return (
@@ -36,6 +37,7 @@ function Install({ project, name, version, current, dev: wasDev, onClose, onDone
       {info?.deprecated && <p className="bad">Abandonné par son auteur : {info.deprecated}</p>}
       {info?.installScript && <p className="warn">Ce paquet a un script d'installation. Portique ne l'exécute pas : s'il en a besoin, lance l'installation toi-même.</p>}
       {!current && <label className="check"><input type="checkbox" checked={dev} onChange={(e) => setDev(e.target.checked)} /><span>Seulement pour le développement</span></label>}
+      {level === "ask" && <label className="check"><input type="checkbox" checked={check} onChange={(e) => setCheck(e.target.checked)} /><span>Vérifier avec HoneyClone qu'il n'est pas un malware connu</span></label>}
       {error && <p className="bad" role="alert">{error}</p>}
       <footer>
         <button className="btn" disabled={busy} onClick={onClose}>Annuler</button>
@@ -47,7 +49,7 @@ function Install({ project, name, version, current, dev: wasDev, onClose, onDone
   );
 }
 
-export function PackagesView({ projects, actions }: { projects: Project[]; actions: Actions }) {
+export function PackagesView({ projects, level, actions }: { projects: Project[]; level: Level; actions: Actions }) {
   const node = projects.filter((p) => p.detected.exists && Object.keys(p.detected.scripts).length);
   const [id, setId] = useState<string | null>(null);
   const project = node.find((p) => p.id === id) ?? node[0];
@@ -127,7 +129,7 @@ export function PackagesView({ projects, actions }: { projects: Project[]; actio
           )}
         </>
       )}
-      {ask && <Install project={project} {...ask} actions={actions} onClose={() => setAsk(null)} onDone={() => { setAsk(null); setFound(null); setQ(""); setTurn((t) => t + 1); }} />}
+      {ask && <Install level={level} project={project} {...ask} actions={actions} onClose={() => setAsk(null)} onDone={() => { setAsk(null); setFound(null); setQ(""); setTurn((t) => t + 1); }} />}
       {drop && <Confirm title={`Retirer ${drop} ?`} action="Retirer" onClose={() => setDrop(null)} onConfirm={async () => { const n = drop; setDrop(null); if (await actions.run(() => api.removePackage(project.id, n))) setTurn((t) => t + 1); }}><p>Il sera enlevé de package.json et de node_modules dans {project.name}.</p></Confirm>}
     </section>
   );

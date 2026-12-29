@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::prefs::Prefs;
 use crate::project::Project;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -25,6 +26,7 @@ pub struct Store {
     dir: PathBuf,
     pub projects: Mutex<Vec<Project>>,
     journal: Mutex<()>,
+    prefs: Mutex<Prefs>,
 }
 
 pub fn now() -> u64 {
@@ -45,7 +47,8 @@ impl Store {
             }),
             Err(_) => vec![],
         };
-        let s = Store { dir: dir.into(), projects: Mutex::new(projects), journal: Mutex::new(()) };
+        let prefs = fs::read(dir.join("reglages.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let s = Store { dir: dir.into(), projects: Mutex::new(projects), journal: Mutex::new(()), prefs: Mutex::new(prefs) };
         s.trim();
         Ok(s)
     }
@@ -93,6 +96,19 @@ impl Store {
         t.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
     }
 
+    pub fn prefs(&self) -> Prefs {
+        self.prefs.lock().unwrap().clone()
+    }
+
+    pub fn set_prefs(&self, p: Prefs) -> Result<(), String> {
+        let mut cur = self.prefs.lock().unwrap();
+        let tmp = self.dir.join("reglages.tmp");
+        fs::write(&tmp, serde_json::to_vec_pretty(&p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        fs::rename(&tmp, self.dir.join("reglages.json")).map_err(|e| e.to_string())?;
+        *cur = p;
+        Ok(())
+    }
+
     /// Identifiants d'application des forges. Ils sont publics, ce ne sont pas des secrets.
     pub fn clients(&self) -> HashMap<String, String> {
         fs::read(self.dir.join("forges.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
@@ -137,9 +153,11 @@ mod tests {
         .unwrap();
         assert!(s.edit(|v| { v.clear(); Err::<(), _>("non".to_string()) }).is_err());
         s.log("test", "a", &Ok(()));
+        s.set_prefs(Prefs { notify: false, ..s.prefs() }).unwrap();
         let s = Store::open(&d).unwrap();
         assert_eq!(s.projects.lock().unwrap().len(), 1);
         assert_eq!(s.journal().len(), 1);
+        assert!(!s.prefs().notify);
         fs::write(d.join("projets.json"), "{oups").unwrap();
         assert!(Store::open(&d).unwrap().projects.lock().unwrap().is_empty());
         assert!(fs::read_dir(&d).unwrap().flatten().any(|f| f.file_name().to_string_lossy().contains("abime")));

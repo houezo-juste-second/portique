@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Actions } from "../App";
-import { api, type CloneSource, type CloneView, type Verdict } from "../ipc/client";
+import { api, type CloneSource, type CloneView, type Level, type Verdict } from "../ipc/client";
 import { Modal } from "../ui";
 
 const repoName = (s: CloneSource) => (s.kind === "forge" ? s.repo : "");
@@ -14,8 +14,9 @@ function Reasons({ v }: { v: Verdict }) {
   );
 }
 
-/** Choix du dépôt. Le contrôle rapide est toujours fait : il n'y a rien à cocher pour être protégé. */
-function Ask({ source, onClose, actions }: { source: CloneSource; onClose: () => void; actions: Actions }) {
+/** Choix du dépôt. Sans réglage contraire, il n'y a rien à cocher pour être protégé. */
+function Ask({ source, level, onClose, actions }: { source: CloneSource; level: Level; onClose: () => void; actions: Actions }) {
+  const [check, setCheck] = useState(level !== "off");
   const [url, setUrl] = useState(source.kind === "link" ? source.url : "");
   const [thorough, setThorough] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -26,7 +27,7 @@ function Ask({ source, onClose, actions }: { source: CloneSource; onClose: () =>
     setBusy(true);
     try {
       // Faux : le choix du dossier a été annulé, la fenêtre reste ouverte.
-      if (await api.cloneStart(source.kind === "forge" ? source : { kind: "link", url }, thorough)) { await actions.run(async () => {}); return onClose(); }
+      if (await api.cloneStart(source.kind === "forge" ? source : { kind: "link", url }, check, thorough)) { await actions.run(async () => {}); return onClose(); }
     } catch (x) { setError(String(x)); }
     setBusy(false);
   };
@@ -35,8 +36,10 @@ function Ask({ source, onClose, actions }: { source: CloneSource; onClose: () =>
       <form className="stack" onSubmit={go}>
         <h2>{source.kind === "forge" ? `Cloner ${repoName(source)}` : "Cloner un dépôt"}</h2>
         {source.kind === "link" && <label className="field">Lien du dépôt<input autoFocus value={url} spellCheck={false} placeholder="https://github.com/nom/projet" onChange={(e) => setUrl(e.target.value)} /></label>}
-        <p className="hint">HoneyClone lit le code avant qu'il n'arrive dans ton dossier. Rien n'est exécuté.</p>
-        <label className="check"><input type="checkbox" checked={thorough} onChange={(e) => setThorough(e.target.checked)} /><span>L'essayer aussi dans la machine isolée<small>Plus sûr pour un inconnu. Compte plusieurs minutes.</small></span></label>
+        {level === "auto" && <p className="hint">HoneyClone lit le code avant qu'il n'arrive dans ton dossier. Rien n'est exécuté.</p>}
+        {level === "ask" && <label className="check"><input type="checkbox" checked={check} onChange={(e) => setCheck(e.target.checked)} /><span>Le faire lire par HoneyClone<small>Quelques secondes. Rien n'est exécuté.</small></span></label>}
+        {level === "off" && <p className="warn">Ce dépôt ne sera pas vérifié : HoneyClone est désactivé pour le clonage dans les Paramètres.</p>}
+        {check && <label className="check"><input type="checkbox" checked={thorough} onChange={(e) => setThorough(e.target.checked)} /><span>L'essayer aussi dans la machine isolée<small>Plus sûr pour un inconnu. Compte plusieurs minutes.</small></span></label>}
         {error && <p className="bad" role="alert">{error}</p>}
         <footer><button type="button" className="btn" onClick={onClose}>Annuler</button><button className="btn go" disabled={busy || (source.kind === "link" && !url.trim())}>Choisir où le ranger</button></footer>
       </form>
@@ -45,7 +48,7 @@ function Ask({ source, onClose, actions }: { source: CloneSource; onClose: () =>
 }
 
 /** Du choix au résultat. Pendant le travail, la fenêtre peut se ranger en bas de l'écran. */
-export function CloneHost({ view, ask, setAsk, actions }: { view: CloneView | null; ask: CloneSource | null; setAsk: (s: CloneSource | null) => void; actions: Actions }) {
+export function CloneHost({ view, ask, level, setAsk, actions }: { level: Level; view: CloneView | null; ask: CloneSource | null; setAsk: (s: CloneSource | null) => void; actions: Actions }) {
   const [small, setSmall] = useState(false);
   const before = useRef<string | null>(null);
   const kind = view?.kind ?? null;
@@ -55,7 +58,7 @@ export function CloneHost({ view, ask, setAsk, actions }: { view: CloneView | nu
     if (kind !== "working") setSmall(false);
     before.current = kind;
   }, [kind, setAsk]);
-  if (ask && kind !== "working" && kind !== "ask") return <Ask source={ask} onClose={() => setAsk(null)} actions={actions} />;
+  if (ask && kind !== "working" && kind !== "ask") return <Ask source={ask} level={level} onClose={() => setAsk(null)} actions={actions} />;
   if (!view) return null;
   const forget = () => { actions.run(() => api.cloneCancel()); };
   const decide = (a: "keep" | "drop" | "deep") => { actions.run(() => api.cloneDecide(a)); };
@@ -108,7 +111,7 @@ export function CloneHost({ view, ask, setAsk, actions }: { view: CloneView | nu
   return (
     <Modal title="Dépôt cloné" onClose={forget}>
       <h2>{view.name} est prêt</h2>
-      <p>{view.verdict.level === "clean" ? "HoneyClone n'a rien trouvé de suspect. Ce n'est jamais une garantie totale." : "Tu l'as gardé malgré le doute : lis ses commandes avant de le lancer."}</p>
+      <p>{view.verdict.level === "clean" ? "HoneyClone n'a rien trouvé de suspect. Ce n'est jamais une garantie totale." : view.verdict.level === "skipped" ? "Il n'a pas été vérifié, comme tu l'as choisi : lis ses commandes avant de le lancer." : "Tu l'as gardé malgré le doute : lis ses commandes avant de le lancer."}</p>
       <p className="path">{view.dir}</p>
       {!project && <p className="hint">Sans package.json ni fichier Docker Compose, il ne rejoint pas la liste des projets.</p>}
       <footer><button className={project ? "btn" : "btn go"} onClick={forget}>Fermer</button>{project && <button className="btn go" autoFocus onClick={() => { forget(); actions.select(project, "commands"); }}>Voir le projet</button>}</footer>

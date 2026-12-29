@@ -68,6 +68,8 @@ export function attach(id: number, onData: (b: Uint8Array) => void) {
   say(id, "\u001b[38;2;215;119;87m ▐▛███▜▌\u001b[0m   \u001b[1mClaude Code\u001b[0m\r\n\u001b[38;2;215;119;87m▝▜█████▛▘\u001b[0m  \u001b[90mC:\\dev\\boutique\u001b[0m\r\n\r\n\u001b[32m●\u001b[0m Lecture de \u001b[1mpanier.ts\u001b[0m\r\n\u001b[31m- const total = 0\u001b[0m\r\n\u001b[34m+ const total = somme(articles)\u001b[0m\r\n\r\n> ");
 }
 
+let prefs: unknown = { clone: "auto", packages: "auto", gentle: false, notify: true, close: "auto", opens: null };
+let autostart = false;
 export async function update(step: (n: number) => void) { for (const n of [10, 45, 80]) { step(n); await wait(400); } throw "Mise à jour refusée : sa signature n'est pas la bonne."; }
 
 export async function answer(cmd: string, a: any): Promise<unknown> {
@@ -104,6 +106,10 @@ export async function answer(cmd: string, a: any): Promise<unknown> {
     }
     case "terminal_write": say(a.id, a.data === "\r" ? "\r\n> " : a.data); return;
     case "terminal_close": s.terminals = s.terminals.filter((t) => t.id !== a.id); return;
+    case "get_prefs": return structuredClone(prefs);
+    case "set_prefs": prefs = a.prefs; document.body.dataset.prefs = JSON.stringify(prefs); return;
+    case "system": return { autostart, honey: !new URLSearchParams(location.search).has("sans-honey") };
+    case "set_autostart": autostart = a.on; return;
     case "update_check": return new URLSearchParams(location.search).has("maj") ? { version: "1.6.0", notes: "Page Paramètres.\nBarre latérale au choix." } : null;
     case "journal": return empty ? [] : journal;
     case "project_logs": return { run: 1, next: out.length, lines: a.id === "boutique" && !a.since ? out : [] };

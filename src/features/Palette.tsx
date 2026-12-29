@@ -30,7 +30,7 @@ function build(s: Snapshot, a: Actions): Item[] {
   }
   for (const c of s.docker.containers) items.push({ label: `${c.running ? "Arrêter" : "Démarrer"} ${c.name}`, hint: "Conteneur", go: () => { a.run(() => api.setContainer(c.name, !c.running)); } });
   items.push({ label: "Ajouter un projet", hint: "", go: a.add }, { label: "Cloner un dépôt", hint: "", go: () => a.clone({ kind: "link", url: "" }) });
-  for (const [v, l] of [["projects", "les projets"], ["claude", "les sessions Claude"], ["ports", "les ports"], ["services", "les services"], ["docker", "Docker"], ["packages", "les paquets"], ["forges", "les dépôts GitHub et GitLab"], ["journal", "le journal"]] as [View, string][])
+  for (const [v, l] of [["projects", "les projets"], ["claude", "les sessions Claude"], ["ports", "les ports"], ["services", "les services"], ["docker", "Docker"], ["packages", "les paquets"], ["forges", "les dépôts GitHub et GitLab"], ["journal", "le journal"], ["settings", "les paramètres"]] as [View, string][])
     items.push({ label: `Voir ${l}`, hint: "", go: () => a.go(v) });
   return items;
 }

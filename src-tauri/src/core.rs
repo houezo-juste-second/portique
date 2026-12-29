@@ -728,7 +728,7 @@ impl Core {
             // Convention suivie par la plupart des serveurs Node ; sans effet sur les autres.
             cmd.env("PORT", port.to_string());
         }
-        self.watch(run.clone(), expected, s.open_browser.then(|| p.opens.clone().unwrap_or(links::Target::Default)));
+        self.watch(run.clone(), expected, s.open_browser.then(|| p.opens.clone().or(self.store.prefs().opens).unwrap_or(links::Target::Default)));
         let st = exec(run, &mut cmd)?;
         if st.success() {
             return Ok(());

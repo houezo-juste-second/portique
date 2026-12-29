@@ -63,7 +63,7 @@ export interface Project extends Settings {
 export interface GitState { branch: string; upstream: boolean; ahead: number; behind: number; changed: number }
 export interface GitChange { path: string; from: string | null; state: "new" | "changed" | "deleted" | "renamed" | "conflict"; secret: boolean }
 
-export interface Verdict { level: "clean" | "suspect" | "caught" | "unknown"; reasons: string[]; note: string; deep: boolean }
+export interface Verdict { level: "clean" | "suspect" | "caught" | "unknown" | "skipped"; reasons: string[]; note: string; deep: boolean }
 export type CloneSource = { kind: "link"; url: string } | { kind: "forge"; forge: ForgeKind; repo: string };
 export type CloneView = { name: string } & (
   | { kind: "working"; step: string }
@@ -121,6 +121,11 @@ export interface Session {
 
 export type Start = { kind: "new" } | { kind: "resume" | "fork" | "move"; session: string };
 export type Place = { kind: "own" | "pick" } | { kind: "project"; id: string } | { kind: "session"; session: string };
+
+export type Level = "auto" | "ask" | "off";
+export interface Prefs { clone: Level; packages: Level; gentle: boolean; notify: boolean; close: "auto" | "tray" | "quit"; opens: LinkTarget | null }
+export const PREFS: Prefs = { clone: "auto", packages: "auto", gentle: false, notify: true, close: "auto", opens: null };
+export interface System { autostart: boolean; honey: boolean }
 
 export interface Release { version: string; notes: string }
 
@@ -229,7 +234,7 @@ export const api = {
   checkPackages: (id: string) => call<Package[]>("check_packages", { id }),
   searchPackages: (query: string) => call<Found[]>("search_packages", { query }),
   packageInfo: (name: string, version: string) => call<PackageInfo>("package_info", { package: name, version }),
-  installPackage: (id: string, name: string, version: string, dev: boolean) => call<void>("install_package", { id, package: name, version, dev }),
+  installPackage: (id: string, name: string, version: string, dev: boolean, check: boolean) => call<void>("install_package", { id, package: name, version, dev, check }),
   removePackage: (id: string, name: string) => call<void>("remove_package", { id, package: name }),
   forgeStatus: (forge: ForgeKind) => call<ForgeState>("forge_status", { forge }),
   forgeConnect: (forge: ForgeKind, client: string) => call<unknown>("forge_connect", { forge, client }),
@@ -237,7 +242,11 @@ export const api = {
   forgeDisconnect: (forge: ForgeKind) => call<void>("forge_disconnect", { forge }),
   forgeRepos: (forge: ForgeKind) => call<Repo[]>("forge_repos", { forge }),
   forgeRequests: (forge: ForgeKind, repo: string) => call<Request[]>("forge_requests", { forge, repo }),
-  cloneStart: (source: CloneSource, thorough: boolean) => call<boolean>("clone_start", { source, thorough }),
+  cloneStart: (source: CloneSource, check: boolean, thorough: boolean) => call<boolean>("clone_start", { source, check, thorough }),
+  prefs: () => call<Prefs>("get_prefs"),
+  setPrefs: (prefs: Prefs) => call<void>("set_prefs", { prefs }),
+  system: () => call<System>("system"),
+  setAutostart: (on: boolean) => call<void>("set_autostart", { on }),
   cloneDecide: (answer: "keep" | "drop" | "deep") => call<void>("clone_decide", { answer }),
   cloneCancel: () => call<void>("clone_cancel"),
   runScript: (id: string, script: string, seen: string) => call<void>("run_script", { id, script, seen }),

@@ -8,6 +8,7 @@ mod forge;
 mod git;
 mod honey;
 mod packages;
+mod prefs;
 mod project;
 mod links;
 mod pty;
@@ -267,8 +268,8 @@ fn package_info(app: AppHandle, package: String, version: String) -> Res<package
 }
 
 #[tauri::command(async)]
-fn install_package(c: C, id: String, package: String, version: String, dev: bool) -> Res<()> {
-    let safe = if packages::valid_name(&package) && packages::valid_version(&version) && honey::known_malware(&package, &version) {
+fn install_package(c: C, id: String, package: String, version: String, dev: bool, check: bool) -> Res<()> {
+    let safe = if c.store.prefs().packages.wants(check) && packages::valid_name(&package) && packages::valid_version(&version) && honey::known_malware(&package, &version) {
         Err(format!("HoneyClone a arrêté l'installation : {package}@{version} est un malware connu."))
     } else {
         c.trusted_dir(&id)
@@ -335,7 +336,7 @@ enum Source {
 fn adder(c: &Arc<Core>) -> Arc<dyn Fn(&str, &Path) -> Option<String> + Send + Sync> {
     let c = c.clone();
     Arc::new(move |level, dir| {
-        let how = match level { "clean" => "Cloner un dépôt", "suspect" => "Cloner malgré des signes suspects", _ => "Cloner sans vérification" };
+        let how = match level { "clean" => "Cloner un dépôt", "suspect" => "Cloner malgré des signes suspects", "skipped" => "Cloner sans vérification, par choix", _ => "Cloner sans vérification" };
         c.store.log(how, &dir.display().to_string(), &Ok(()));
         c.add(dir).ok()
     })
@@ -343,7 +344,10 @@ fn adder(c: &Arc<Core>) -> Arc<dyn Fn(&str, &Path) -> Option<String> + Send + Sy
 
 /// Clone à l'écart, puis fait vérifier par HoneyClone. Renvoie faux si le choix du dossier est annulé.
 #[tauri::command(async)]
-fn clone_start(app: AppHandle, c: C, f: F, h: H, source: Source, thorough: bool) -> Res<bool> {
+fn clone_start(app: AppHandle, c: C, f: F, h: H, source: Source, check: bool, thorough: bool) -> Res<bool> {
+    let p = c.store.prefs();
+    let check = p.clone.wants(check);
+    let care = honey::Care { check, thorough: check && thorough, gentle: p.gentle };
     let name = match &source {
         Source::Link { url } => honey::link(url)?.1,
         Source::Forge { repo, .. } if !forge::valid_repo(repo) => return Err("Nom de dépôt invalide.".into()),
@@ -361,7 +365,7 @@ fn clone_start(app: AppHandle, c: C, f: F, h: H, source: Source, thorough: bool)
             Box::new(move |d| f.clone_repo(&repo, d))
         }
     };
-    h.start(&name, &parent, thorough, make, adder(&c)).map(|_| true)
+    h.start(&name, &parent, care, make, adder(&c)).map(|_| true)
 }
 
 #[tauri::command(async)]
@@ -378,6 +382,32 @@ fn clone_cancel(h: H) {
 fn run_script(c: C, id: String, script: String, seen: String) -> Res<()> {
     let what = if script.is_empty() { "installer les dépendances" } else { &script };
     logged(&c, "Lancer une commande", &format!("{what} dans {}", name(&c, &id)), c.run_script(&id, &script, &seen))
+}
+
+#[derive(serde::Serialize)]
+struct System {
+    autostart: bool,
+    honey: bool,
+}
+
+#[tauri::command(async)]
+fn system(app: AppHandle) -> System {
+    System { autostart: prefs::starts_with_windows(&app.config().identifier), honey: honey::home().is_some() }
+}
+
+#[tauri::command(async)]
+fn set_autostart(app: AppHandle, on: bool) -> Res<()> {
+    prefs::start_with_windows(&app.config().identifier, on)
+}
+
+#[tauri::command(async)]
+fn get_prefs(c: C) -> prefs::Prefs {
+    c.store.prefs()
+}
+
+#[tauri::command(async)]
+fn set_prefs(c: C, prefs: prefs::Prefs) -> Res<()> {
+    c.store.set_prefs(prefs)
 }
 
 #[tauri::command(async)]
@@ -515,7 +545,7 @@ fn terminal_close(k: K, id: u32) -> Res<()> {
 fn announce(app: &AppHandle, id: u32, news: claude::News, title: &str) {
     use tauri_winrt_notification::Toast;
     let Some(w) = app.get_webview_window("main") else { return };
-    if w.is_focused().unwrap_or(false) {
+    if w.is_focused().unwrap_or(false) || !app.state::<Arc<Core>>().store.prefs().notify {
         return;
     }
     let _ = w.request_user_attention(Some(tauri::UserAttentionType::Informational));
@@ -583,6 +613,12 @@ fn prepare_view(app: &tauri::App) -> tauri::Result<()> {
     })
 }
 
+fn leave(app: &AppHandle) {
+    app.state::<Arc<Claude>>().close_all();
+    app.state::<Arc<Cloner>>().close();
+    app.exit(0)
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if let Some(code) = win::elevated_main(&args).or_else(|| claude::status_main(&args)) {
@@ -606,11 +642,7 @@ fn main() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, e| match e.id.as_ref() {
                     "open" => show(app),
-                    "quit" => {
-                        app.state::<Arc<Claude>>().close_all();
-                        app.state::<Arc<Cloner>>().close();
-                        app.exit(0)
-                    }
+                    "quit" => leave(app),
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, e| {
@@ -624,24 +656,33 @@ fn main() {
             tray.build(app)?;
             prepare_view(app)?;
             watch_claude(app.handle().clone());
+            if !std::env::args().any(|a| a == prefs::QUIET) {
+                show(app.handle());
+            }
             if let Some(h) = app.get_webview_window("main").and_then(|w| w.hwnd().ok()) {
                 win::tint_title_bar(h.0);
             }
             Ok(())
         })
-        // Tant qu'un projet ou une session Claude tourne, fermer la fenêtre la range près de l'horloge.
         .on_window_event(|w, e| {
             if let WindowEvent::CloseRequested { api, .. } = e {
-                if w.state::<Arc<Core>>().any_active() || w.state::<Arc<Claude>>().any_open() {
-                    api.prevent_close();
-                    let _ = w.hide();
+                let core = w.state::<Arc<Core>>();
+                let stay = match core.store.prefs().close {
+                    prefs::Close::Auto => core.any_active() || w.state::<Arc<Claude>>().any_open(),
+                    prefs::Close::Tray => true,
+                    prefs::Close::Quit => false,
+                };
+                api.prevent_close();
+                let _ = w.hide();
+                if !stay {
+                    leave(w.app_handle());
                 }
             }
         })
         .invoke_handler(tauri::generate_handler![
             snapshot, add_project, update_project, remove_project, review_project, approve_project, start_project,
             stop_project, project_logs, free_port, set_service, set_container, container_logs, open_docker,
-            open_folder, link_choices, open_link, journal, service_logs, docker_storage, docker_delete, list_packages, check_packages, search_packages, package_info, install_package, remove_package, forge_status, forge_connect, forge_cancel, forge_disconnect, forge_repos, forge_requests, open_page, clone_start, clone_decide, clone_cancel, run_script, stop_script, set_link_target, git_changes, git_save, git_sync, claude_lost, claude_forget, terminal_read, update::update_check, update::update_install,
+            open_folder, link_choices, open_link, journal, service_logs, docker_storage, docker_delete, list_packages, check_packages, search_packages, package_info, install_package, remove_package, forge_status, forge_connect, forge_cancel, forge_disconnect, forge_repos, forge_requests, open_page, clone_start, clone_decide, clone_cancel, run_script, stop_script, system, set_autostart, get_prefs, set_prefs, set_link_target, git_changes, git_save, git_sync, claude_lost, claude_forget, terminal_read, update::update_check, update::update_install,
             claude_sessions, claude_account, claude_start, open_session_folder, terminal_attach, terminal_write, terminal_resize, terminal_close
         ])
         .run(tauri::generate_context!())

@@ -222,6 +222,11 @@ impl Claude {
         // Restes d'une exécution précédente.
         let _ = fs::remove_dir_all(data.join(CONTEXT));
         let _ = fs::remove_dir_all(data.join(EVENTS));
+        for f in fs::read_dir(data).into_iter().flatten().flatten() {
+            if f.file_name().to_string_lossy().starts_with(&format!("{USAGE}.")) {
+                let _ = fs::remove_file(f.path());
+            }
+        }
         let lost: Vec<String> = fs::read(data.join(OPEN)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let lost: Vec<String> = lost.into_iter().filter(|s| valid_id(s)).take(20).collect();
         Claude { kept: Mutex::new(Some(lost.clone())), lost: Mutex::new(lost), wanted: Default::default(), data: data.into(), next: AtomicU32::new(1), terms: Default::default(), seen: Default::default(), account: Default::default() }

@@ -5,9 +5,13 @@ import { Icon } from "../ui";
 interface Saved { target: LinkTarget; label: string }
 const FIRST: Saved = { target: { kind: "default" }, label: "Navigateur par défaut" };
 const KEY = "liens";
+/** Choix fait dans les Paramètres. */
+const DEFAULT = "defaut";
 const all = (): Record<string, Saved> => { try { return JSON.parse(localStorage.getItem(KEY) ?? "{}"); } catch { return {}; } };
 /** Dernier choix, retenu par projet : un site s'ouvre dans Chrome, une application mobile dans l'émulateur. */
-const saved = (project = "") => all()[project] ?? FIRST;
+const saved = (project = "") => all()[project] ?? all()[DEFAULT] ?? FIRST;
+export const defaultLink = () => all()[DEFAULT] ?? FIRST;
+export const setDefaultLink = (s: Saved | null) => { const { [DEFAULT]: _, ...rest } = all(); localStorage.setItem(KEY, JSON.stringify(s ? { ...rest, [DEFAULT]: s } : rest)); };
 
 interface Host { open: (url: string, project?: string) => void; menu: (url: string, x: number, y: number, project?: string) => void }
 let host: Host | null = null;
