@@ -1,30 +1,21 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Actions, Tab } from "../App";
 import { api, type Project, type Settings, type Snapshot } from "../ipc/client";
 import { Empty, Output } from "../ui";
+import { ProjectClaude, type Desk } from "./Claude";
 
 const STATE: Record<string, string> = { running: "en marche", stopped: "arrêté", starting: "démarre", stopping: "s'arrête", missing: "introuvable", failed: "en erreur", blocked: "port occupé" };
 
 function Rail({ p }: { p: Project }) {
-  const main = p.phase.kind;
-  const port = p.livePorts[0] ?? p.expectedPort;
-  const portState = p.livePorts.length ? "running" : p.conflict ? "blocked" : "stopped";
   const stops = p.links.map((l) => ({ key: l.kind + l.name, label: l.name, state: l.state }));
-  if (p.script) stops.push({ key: "script", label: p.script, state: main });
+  if (p.script) stops.push({ key: "script", label: p.script, state: p.phase.kind });
   return (
     <ol className="rail" aria-label="Chaîne de démarrage">
       {stops.map((s) => (
         <li key={s.key} data-state={s.state} title={`${s.label} : ${STATE[s.state]}`}>
-          <i aria-hidden="true" /><span>{s.label}</span><span className="sr">, {STATE[s.state]}</span>
+          <i className="dot" data-state={s.state} aria-hidden="true" /><span>{s.label}</span><span className="sr">, {STATE[s.state]}</span>
         </li>
       ))}
-      {port != null && (
-        <li className="port" data-state={portState}>
-          {p.livePorts.length
-            ? <button title={`Ouvrir http://localhost:${port}`} onClick={(e) => { e.stopPropagation(); api.openPort(port); }}>{port}</button>
-            : <b title={STATE[portState]}>{port}</b>}
-        </li>
-      )}
     </ol>
   );
 }
@@ -49,18 +40,24 @@ function status(p: Project): string {
 function Row({ p, open, actions }: { p: Project; open: boolean; actions: Actions }) {
   const k = p.phase.kind;
   const up = k === "running" || k === "starting";
+  const port = p.livePorts[0] ?? p.expectedPort;
   return (
     <li className="project" data-open={open || undefined} data-state={k} onClick={() => actions.select(p.id)}>
-      <div className="who">
-        <button className="name" aria-expanded={open} onClick={(e) => { e.stopPropagation(); actions.select(p.id); }}>{p.name}</button>
+      <div className="head">
+        <button className="name" aria-pressed={open} title={p.dir} onClick={(e) => { e.stopPropagation(); actions.select(p.id); }}>{p.name}</button>
+        {port != null && (p.livePorts.length
+          ? <button className="port" data-live title={`Ouvrir http://localhost:${port}`} onClick={(e) => { e.stopPropagation(); api.openPort(port); }}>{port}</button>
+          : <span className={`port ${p.conflict ? "bad" : ""}`} title={p.conflict ? "Port occupé" : "Port prévu"}>{port}</span>)}
+      </div>
+      <div className="head">
         <p className={k === "failed" || p.conflict || !p.detected.exists ? "bad" : ""}>{status(p)}</p>
+        <span onClick={(e) => e.stopPropagation()}>
+          {up || k === "stopping"
+            ? <button className="btn" disabled={k === "stopping"} onClick={() => actions.stop(p)}>Arrêter</button>
+            : <button className={`btn ${p.conflict ? "stop" : "go"}`} disabled={!p.detected.exists} onClick={() => actions.launch(p)}>{p.conflict ? "Résoudre" : "Lancer"}</button>}
+        </span>
       </div>
       <Rail p={p} />
-      <div className="act" onClick={(e) => e.stopPropagation()}>
-        {up || k === "stopping"
-          ? <button className="btn" disabled={k === "stopping"} onClick={() => actions.stop(p)}>Arrêter</button>
-          : <button className={`btn ${p.conflict ? "stop" : "go"}`} disabled={!p.detected.exists} onClick={() => actions.launch(p)}>{p.conflict ? "Résoudre" : "Lancer"}</button>}
-      </div>
     </li>
   );
 }
@@ -139,31 +136,41 @@ function SettingsForm({ p, snap, actions }: { p: Project; snap: Snapshot; action
   );
 }
 
-export function ProjectsView({ snap, selected, tab, setTab, actions }: { snap: Snapshot; selected: string | null; tab: Tab; setTab: (t: Tab) => void; actions: Actions }) {
+const TABS: [Tab, string][] = [["claude", "Claude"], ["output", "Sortie"], ["settings", "Réglages"]];
+
+export function ProjectsView({ snap, selected, tab, setTab, desk, find, actions }: { snap: Snapshot; selected: string | null; tab: Tab; setTab: (t: Tab) => void; desk: Desk; find: ReactNode; actions: Actions }) {
   if (!snap.projects.length) {
     return (
-      <Empty title="Ajoute ton premier projet">
-        <p>Choisis un dossier qui contient un package.json ou un fichier Docker Compose. Portique repère son script, son port et la base dont il a besoin, puis lance le tout d'un clic.</p>
-        <button className="btn go" onClick={actions.add}>Choisir un dossier</button>
-      </Empty>
+      <section className="pan">
+        <Empty title="Ajoute ton premier projet">
+          <p>Choisis un dossier qui contient un package.json ou un fichier Docker Compose. Portique repère son script, son port et la base dont il a besoin, puis lance le tout d'un clic.</p>
+          <button className="btn go" onClick={actions.add}>Choisir un dossier</button>
+        </Empty>
+      </section>
     );
   }
   const p = snap.projects.find((x) => x.id === selected) ?? snap.projects.find((x) => x.phase.kind === "running") ?? snap.projects[0];
   return (
-    <div className="split">
-      <ul className="projects">{snap.projects.map((x) => <Row key={x.id} p={x} open={x.id === p.id} actions={actions} />)}</ul>
-      <section className="panel" aria-label={p.name}>
+    <div className="split" data-list={desk.list || undefined}>
+      {desk.list && (
+        <section className="pan side" aria-label="Projets">
+          <header>{find}</header>
+          <ul className="cards">{snap.projects.map((x) => <Row key={x.id} p={x} open={x.id === p.id} actions={actions} />)}</ul>
+          <button className="btn go wide" onClick={actions.add}>Ajouter un projet</button>
+        </section>
+      )}
+      <section className="pan panel" aria-label={p.name}>
         <header>
+          <button className="quiet" aria-expanded={desk.list} onClick={() => desk.setList(!desk.list)}>{desk.list ? "Masquer la liste" : "Projets"}</button>
           <h2>{p.name}</h2>
-          <div className="tabs">
-            <button aria-pressed={tab === "output"} onClick={() => setTab("output")}>Sortie</button>
-            <button aria-pressed={tab === "settings"} onClick={() => setTab("settings")}>Réglages</button>
+          <div className="tabs">{TABS.map(([id, label]) => <button key={id} aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}</div>
+          <div className="tools">
+            {snap.editors.map((e) => <button key={e} className="quiet" onClick={() => actions.run(() => api.openFolder(p.id, e))}>{e === "code" ? "VS Code" : "Antigravity"}</button>)}
+            <button className="quiet" title={p.dir} onClick={() => actions.run(() => api.openFolder(p.id, "folder"))}>Dossier</button>
           </div>
-          <span className="path" title={p.dir}>{p.dir}</span>
-          <button className="quiet" onClick={() => actions.run(() => api.openFolder(p.id, true))}>VS Code</button>
-          <button className="quiet" onClick={() => actions.run(() => api.openFolder(p.id, false))}>Dossier</button>
         </header>
-        {tab === "output" ? <ProjectOutput key={p.id} p={p} /> : <SettingsForm key={p.id} p={p} snap={snap} actions={actions} />}
+        {tab === "claude" ? <ProjectClaude key={p.id} p={p} snap={snap} desk={desk} actions={actions} />
+          : tab === "output" ? <ProjectOutput key={p.id} p={p} /> : <SettingsForm key={p.id} p={p} snap={snap} actions={actions} />}
       </section>
     </div>
   );

@@ -1,7 +1,7 @@
 {
   "name": "portique",
   "private": true,
-  "version": "1.2.0",
+  "version": "1.4.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,9 +12,11 @@
     "audit": "npm audit && node scripts/audit-rust.mjs"
   },
   "dependencies": {
-    "@fontsource/barlow": "^6.0.1",
-    "@fontsource/barlow-semi-condensed": "^6.0.1",
+    "@fontsource/cascadia-mono": "^6.0.1",
+    "@fontsource/hanken-grotesk": "^6.0.1",
     "@tauri-apps/api": "^2.13.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

@@ -5,7 +5,7 @@ Usage personnel, Windows 11. Ce document complète le cahier des charges 0.1 et 
 ## Périmètre
 - **Gardé :** ports, services, projets Node et Docker Compose, journal.
 - **Ajouté :** lancement en chaîne (services, conteneurs, script, navigateur), résolution des conflits de port, conteneurs (voir, démarrer, arrêter, journaux), recherche Ctrl+K, icône près de l'horloge.
-- **Ajouté ensuite :** journaux de services, images, volumes et nettoyage Docker, paquets npm et pnpm, GitHub et GitLab.
+- **Ajouté ensuite :** journaux de services, images, volumes et nettoyage Docker, paquets npm et pnpm, GitHub et GitLab, sessions Claude Code.
 - **Retiré :** pare-feu, winget. **Reporté :** Linux, interface en anglais.
 
 ## Écarts d'architecture
@@ -15,6 +15,7 @@ Usage personnel, Windows 11. Ce document complète le cahier des charges 0.1 et 
 | SQLite | JSON écrit d'un bloc, journal en JSONL | Quelques projets et 90 jours d'actions : une base n'apporte rien. |
 | bollard | Client `docker` officiel, arguments fixes | Suit le contexte Docker actif et sert aussi à Compose. |
 | Confirmation hors WebView et jeton | Confirmation dans l'interface, tout est revérifié par le cœur | L'UAC protège les actions élevées. Un PID est toujours vérifié avec sa date de démarrage. |
+| Terminal libre exclu | Terminal intégré réservé à Claude Code | Le cœur choisit le programme et ses arguments : l'interface ne peut pas en lancer un autre. Elle peut en revanche écrire dans une session ouverte, donc demander à Claude d'exécuter une commande, avec les autorisations réglées dans Claude Code. |
 | Ports UDP | TCP seulement | Les serveurs de développement écoutent en TCP. |
 
 ## Modules ajoutés
@@ -22,7 +23,12 @@ Usage personnel, Windows 11. Ce document complète le cahier des charges 0.1 et 
 - **Paquets :** scripts d'installation jamais exécutés, éditeur et version affichés avant, projet approuvé exigé. yarn n'est pas pris en charge.
 - **Dépôts :** connexion par code d'appareil, en lecture seule. Chaque utilisateur crée sa propre application : aucun secret n'est livré avec Portique. Les jetons sont dans le Gestionnaire d'identification de Windows. Pour cloner, le jeton passe à git par l'environnement et n'est proposé qu'au serveur de la forge.
 - **Journaux de services :** MongoDB, PostgreSQL, Redis, Memurai et Valkey. Windows peut réserver ceux de PostgreSQL aux administrateurs.
-
+- **Claude :** Portique lance le programme officiel installé, sans le modifier. Il ne gère pas la connexion et ne lit pas les jetons.
+  - La liste vient de `~/.claude/projects`, lu en lecture seule : titre, dossier et date. Ce format est interne à Claude Code et peut changer ; un fichier incompris est ignoré.
+  - Le transfert passe par la commande officielle `/cd`. Portique ne déplace jamais un fichier de session lui-même.
+  - Une session ouverte ailleurs ne peut être continuée que dans une copie : deux fenêtres sur la même session perdraient des messages.
+  - « Coller la sortie du projet » colle les 60 dernières lignes, sans leurs caractères de commande et sans les envoyer : l'utilisateur relit d'abord.
+  - L'utilisation et le contexte viennent de la ligne d'état de Claude Code, réglée pour les seules sessions lancées par Portique. Elle ne se met donc à jour que si une session est ouverte dans Portique.
 - **Audit :** `npm run app:build` contrôle d'abord les dépendances npm et les crates Rust compilées pour Windows, auprès du registre npm et d'OSV.dev, qui reprend la base RustSec. Une faille connue, ou l'absence de réseau, arrête la construction. Une crate seulement signalée comme non maintenue ne l'arrête pas.
 
 ## Garanties

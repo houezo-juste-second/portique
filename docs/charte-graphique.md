@@ -1,18 +1,25 @@
-# Charte graphique : la travée
+# Charte graphique : la rade
 
-**Concept.** Un portique de chargement relie le quai, les conteneurs et le navire. Dans l'application, chaque projet est une travée : un rail relie sa base, ses conteneurs, son script et son port. Le maillon qui manque se voit sans rien lire.
+**Concept.** Un port au crépuscule, immobile, derrière des panneaux translucides. Les projets et Claude tiennent sur le même écran. Le bureau de Windows n'est jamais visible.
 
-| Rôle | Clair | Sombre |
-|---|---|---|
-| Sol (fond) | `#e3e8e5` | `#1b211e` |
-| Tôle (surfaces) | `#f6f8f6` | `#262e2a` |
-| Encre | `#14201c` | `#e9efeb` |
-| Jaune de sécurité (action principale, sélection) | `#f5b700` | `#f5b700` |
-| Marche | `#1a7a48` | `#5cc78c` |
-| Alerte | `#b0301a` | `#ff9179` |
+| Rôle | Couleur |
+|---|---|
+| Ciel, du haut vers l'horizon (la barre de titre reprend la première) | `#12463d`, `#4f9384`, `#f6bd8d` |
+| Panneaux | `#08201b`, opaque à 80 % par défaut |
+| Fenêtres modales | `#12332b`, opaque |
+| Encre, encre secondaire | `#edf5f0`, `#bcd1c8` |
+| Jaune (action principale, vue active) | `#ffc933` |
+| Marche | `#7fe0a6` |
+| Alerte | `#ffab98` |
 
-- **Polices :** Barlow (texte), Barlow Semi Condensed 600 (titres et numéros de port, comme un marquage de conteneur). Embarquées, aucun chargement distant. Police à chasse fixe réservée à la sortie des programmes et aux commandes.
-- **Formes :** angles droits pour ce qui représente un état, coins de 4 px pour ce qui se clique, 6 px pour les surfaces. Pas d'ombre, sauf sous les fenêtres modales.
-- **Couleur :** jamais seule. Un maillon en marche est plein, arrêté il est vide, en erreur il est barré.
-- **Mouvement :** un seul, le maillon en cours de démarrage. Coupé si Windows demande moins d'animations.
+- **Palette unique :** plus de thème clair. Le décor fixe l'ambiance.
+- **Voile :** réglable de 72 à 95 %. En dessous, le texte deviendrait difficile à lire sur l'horizon.
+- **Polices :** Hanken Grotesk pour l'interface, Cascadia Mono pour le terminal et les sorties. Embarquées, aucun chargement distant.
+- **Formes :** panneaux 16 px, éléments 12 px, boutons 9 px. Pas de contour sur les boutons, pas de flou.
+- **États :** jamais la couleur seule. Le point est plein en marche, vide à l'arrêt, barré en erreur.
+- **Terminal :** fond transparent, sur le même voile que le panneau.
+- **Mouvement :** un seul, le point en cours de démarrage. Coupé si Windows demande moins d'animations.
 - **Ton :** tutoiement, verbe d'action, conséquence annoncée avant d'agir.
+
+## Logo : le P levé
+La lettre P est un portique : un grand pied, une poutre, un petit pied, et le conteneur suspendu qui ferme la boucle. Dessin de référence : `src-tauri/icon.svg`. Les tailles 16, 20, 24 et 48 px sont redessinées sur la grille de pixels ; `scripts/icons.py` assemble le fichier `.ico`.

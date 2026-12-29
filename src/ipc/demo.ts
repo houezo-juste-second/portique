@@ -1,5 +1,5 @@
 // Données de démonstration : servent à travailler l'interface dans un navigateur, absentes de l'application construite.
-import type { Entry, ForgeState, Package, Phase, Project, Snapshot } from "./client";
+import type { Entry, ForgeState, Package, Phase, Project, Snapshot, Session } from "./client";
 
 const empty = new URLSearchParams(location.search).has("vide");
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -27,6 +27,8 @@ const s: Snapshot = {
     { port: 6379, pid: 5012, process: "com.docker.backend", path: "C:\\Program Files\\Docker\\Docker\\resources\\com.docker.backend.exe", startedAt: "1", network: true, http: false, owner: { kind: "container", name: "redis-cache" } },
     { port: 27017, pid: 3300, process: "mongod", path: "C:\\Program Files\\MongoDB\\Server\\8.2\\bin\\un-chemin-volontairement-tres-long-pour-verifier-la-mise-en-page-du-tableau\\mongod.exe", startedAt: null, network: false, http: false, owner: { kind: "service", name: "MongoDB", label: "MongoDB Server" } },
   ],
+  terminals: [], editors: ["code", "antigravity"],
+  usage: empty ? null : { at: Date.now() - 12 * 60000, fiveHour: { used: 34, resets: Date.now() / 1000 + 7200 }, sevenDay: { used: 83, resets: Date.now() / 1000 + 3 * 86400 } },
   services: empty ? [] : [{ name: "com.docker.service", label: "Docker Desktop Service", state: "stopped" }, { name: "MongoDB", label: "MongoDB Server", state: "running" }],
   docker: empty ? { engine: "off", containers: [] } : { engine: "on", containers: [
     { id: "1", name: "redis-cache", image: "redis:7-alpine", running: true, status: "Up 42 minutes", ports: [6379], composeDir: null },
@@ -55,12 +57,33 @@ const packages: Package[] = [
 ];
 const forges: Record<string, ForgeState> = { github: { client: "", status: { kind: "disconnected", message: null } }, gitlab: { client: "", status: { kind: "disconnected", message: null } } };
 
+const sessions: Session[] = empty ? [] : ([
+  ["1", "Panier : garder les articles après connexion", "C:\\dev\\boutique", 4, null], ["2", "Passage à Next.js 16", "C:\\dev\\boutique", 300, 4242],
+  ["3", "Corriger la pagination des articles du blog et ajouter les catégories manquantes", "C:\\dev\\blog", 2000, null], ["4", "Script de sauvegarde", "D:\\outils\\sauvegarde", 9000, null], ["5", "Ancien prototype", "C:\\vieux\\proto", 90000, null],
+] as const).map(([id, title, dir, min, pid]) => ({ id, title, dir, exists: id !== "5", updated: Date.now() - min * 60000, pid }));
+const sinks = new Map<number, (b: Uint8Array) => void>();
+const say = (id: number, t: string) => sinks.get(id)?.(new TextEncoder().encode(t));
+export function attach(id: number, onData: (b: Uint8Array) => void) {
+  sinks.set(id, onData);
+  say(id, "\u001b[38;2;215;119;87m ▐▛███▜▌\u001b[0m   \u001b[1mClaude Code\u001b[0m\r\n\u001b[38;2;215;119;87m▝▜█████▛▘\u001b[0m  \u001b[90mC:\\dev\\boutique\u001b[0m\r\n\r\n\u001b[32m●\u001b[0m Lecture de \u001b[1mpanier.ts\u001b[0m\r\n\u001b[31m- const total = 0\u001b[0m\r\n\u001b[34m+ const total = somme(articles)\u001b[0m\r\n\r\n> ");
+}
+
 export async function answer(cmd: string, a: any): Promise<unknown> {
   await wait(40);
   const p = s.projects.find((x) => x.id === a.id);
   const phase = (x: Phase) => { if (p) p.phase = x; };
   switch (cmd) {
     case "snapshot": return structuredClone(s);
+    case "claude_sessions": return structuredClone(sessions);
+    case "claude_account": return { installed: true, loggedIn: true, email: "awa@exemple.dev", plan: "pro" };
+    case "claude_start": {
+      const old = sessions.find((x) => x.id === a.start.session);
+      const id = s.terminals.length + 1;
+      s.terminals.push({ id, session: a.start.kind === "fork" ? null : old?.id ?? null, dir: old?.dir ?? "C:\\dev\\boutique", over: false, context: 34 });
+      return id;
+    }
+    case "terminal_write": say(a.id, a.data === "\r" ? "\r\n> " : a.data); return;
+    case "terminal_close": s.terminals = s.terminals.filter((t) => t.id !== a.id); return;
     case "journal": return empty ? [] : journal;
     case "project_logs": return { run: 1, next: out.length, lines: a.id === "boutique" && !a.since ? out : [] };
     case "container_logs": return ["Ready to accept connections tcp"];

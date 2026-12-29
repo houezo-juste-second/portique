@@ -1,8 +1,12 @@
+<img src="src-tauri/icon.svg" width="96" alt="">
+
 # Portique
 
 Application de bureau Windows qui lance tes projets avec tout ce dont ils ont besoin, et montre qui occupe chaque port.
 
 Elle gère aussi les services de développement, Docker, les paquets npm et pnpm, et tes dépôts GitHub et GitLab.
+
+Et tu peux y travailler avec Claude Code, dans un terminal intégré : reprendre une session, en commencer une, la transférer vers un autre dossier. Claude Code doit être installé et connecté.
 
 ```
 npm install

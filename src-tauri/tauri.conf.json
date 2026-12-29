@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Portique",
-  "version": "1.2.0",
+  "version": "1.4.0",
   "identifier": "dev.portique.app",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -19,6 +19,6 @@
     "active": true,
     "targets": ["nsis"],
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"],
-    "windows": { "nsis": { "installMode": "perMachine", "languages": ["French"] } }
+    "windows": { "nsis": { "installerIcon": "icons/icon.ico", "installMode": "perMachine", "languages": ["French"] } }
   }
 }

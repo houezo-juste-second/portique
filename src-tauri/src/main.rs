@@ -1,26 +1,31 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod claude;
 mod core;
 mod docker;
 mod forge;
 mod packages;
 mod project;
+mod pty;
 mod service_logs;
 mod store;
 mod win;
 
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, State, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::claude::Claude;
 use crate::core::{Core, LogChunk, Snapshot};
 use crate::forge::{Forge, Kind};
 
 type C<'a> = State<'a, Arc<Core>>;
 type F<'a> = State<'a, Forges>;
+type K<'a> = State<'a, Arc<Claude>>;
 type Res<T> = Result<T, String>;
 
 struct Forges {
@@ -60,9 +65,57 @@ fn logged<T>(c: &Core, action: &str, target: &str, r: Res<T>) -> Res<T> {
     r
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct View {
+    #[serde(flatten)]
+    machine: Snapshot,
+    terminals: Vec<claude::Terminal>,
+    usage: Option<claude::Usage>,
+    editors: Vec<Opener>,
+}
+
 #[tauri::command(async)]
-fn snapshot(c: C) -> Snapshot {
-    c.snapshot()
+fn snapshot(c: C, k: K) -> View {
+    let editors = [Opener::Code, Opener::Antigravity].into_iter().filter(|o| o.exe().is_some()).collect();
+    View { machine: c.snapshot(), terminals: k.terminals(), usage: k.usage(), editors }
+}
+
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Opener {
+    Folder,
+    Code,
+    Antigravity,
+}
+
+impl Opener {
+    fn exe(self) -> Option<&'static PathBuf> {
+        static CODE: OnceLock<Option<PathBuf>> = OnceLock::new();
+        static ANTI: OnceLock<Option<PathBuf>> = OnceLock::new();
+        let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default().join("Programs");
+        // Le lanceur .cmd est dans bin/, l'exécutable juste au-dessus.
+        let above = |cmd: &str, exe: &str| Some(docker::find_exe(cmd)?.parent()?.parent()?.join(exe));
+        let first = |v: [Option<PathBuf>; 2]| v.into_iter().flatten().find(|p| p.is_file());
+        match self {
+            Opener::Folder => None,
+            Opener::Code => CODE.get_or_init(|| first([above("code.cmd", "Code.exe"), Some(local.join(r"Microsoft VS Code\Code.exe"))])).as_ref(),
+            Opener::Antigravity => ANTI
+                .get_or_init(|| first([above("antigravity-ide.cmd", "Antigravity IDE.exe"), Some(local.join(r"Antigravity IDE\Antigravity IDE.exe"))]))
+                .as_ref(),
+        }
+    }
+
+    fn open(self, dir: &str) -> Res<()> {
+        if !Path::new(dir).is_dir() {
+            return Err("Ce dossier est introuvable.".into());
+        }
+        if matches!(self, Opener::Folder) {
+            return tauri_plugin_opener::open_path(dir, None::<&str>).map_err(|e| e.to_string());
+        }
+        let exe = self.exe().ok_or("Cet éditeur est introuvable.")?;
+        std::process::Command::new(exe).arg(dir).env_remove("ELECTRON_RUN_AS_NODE").spawn().map(drop).map_err(|e| e.to_string())
+    }
 }
 
 /// Le dossier vient du sélecteur de Windows, jamais d'un texte envoyé par l'interface.
@@ -145,20 +198,8 @@ fn open_port(port: u16) -> Res<()> {
 }
 
 #[tauri::command(async)]
-fn open_folder(c: C, id: String, editor: bool) -> Res<()> {
-    let p = c.store.get(&id)?;
-    if !Path::new(&p.dir).is_dir() {
-        return Err("Le dossier du projet est introuvable.".into());
-    }
-    if !editor {
-        return tauri_plugin_opener::open_path(&p.dir, None::<&str>).map_err(|e| e.to_string());
-    }
-    // code.cmd est dans bin/, l'exécutable juste au-dessus.
-    let exe = docker::find_exe("code.cmd")
-        .and_then(|p| Some(p.parent()?.parent()?.join("Code.exe")))
-        .filter(|p| p.is_file())
-        .ok_or("VS Code est introuvable.")?;
-    std::process::Command::new(exe).arg(&p.dir).spawn().map(drop).map_err(|e| e.to_string())
+fn open_folder(c: C, id: String, opener: Opener) -> Res<()> {
+    opener.open(&c.store.get(&id)?.dir)
 }
 
 #[tauri::command(async)]
@@ -281,6 +322,76 @@ fn open_page(url: String) -> Res<()> {
     tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
 
+#[tauri::command(async)]
+fn claude_sessions(k: K) -> Vec<claude::Session> {
+    k.sessions()
+}
+
+#[tauri::command(async)]
+fn claude_account(k: K, fresh: bool) -> claude::Account {
+    k.account(fresh)
+}
+
+/// Où ouvrir la session. Un chemin n'arrive jamais de l'interface.
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum Place {
+    /// Le dossier de la session reprise.
+    Own,
+    Project { id: String },
+    /// Le même dossier qu'une autre session.
+    Session { session: String },
+    Pick,
+}
+
+/// Renvoie le terminal, ou rien si le choix du dossier est annulé.
+#[tauri::command(async)]
+fn claude_start(app: AppHandle, c: C, k: K, start: claude::Start, place: Place, cols: u16, rows: u16) -> Res<Option<u32>> {
+    let dir = match place {
+        Place::Own => None,
+        Place::Project { id } => Some(PathBuf::from(c.store.get(&id)?.dir)),
+        Place::Session { session } => Some(PathBuf::from(k.session(&session)?.dir)),
+        Place::Pick => match app.dialog().file().set_title("Choisir le dossier de la session").blocking_pick_folder() {
+            Some(f) => Some(dunce::simplified(&f.into_path().map_err(|e| e.to_string())?).to_path_buf()),
+            None => return Ok(None),
+        },
+    };
+    let action = match &start {
+        claude::Start::New => "Nouvelle session Claude",
+        claude::Start::Resume { .. } => "Continuer une session Claude",
+        claude::Start::Fork { .. } => "Copier une session Claude",
+        claude::Start::Move { .. } => "Transférer une session Claude",
+    };
+    let target = dir.as_ref().map(|d| d.display().to_string()).unwrap_or_default();
+    logged(&c, action, &target, k.start(start, dir, cols, rows)).map(Some)
+}
+
+#[tauri::command(async)]
+fn open_session_folder(k: K, session: String, opener: Opener) -> Res<()> {
+    opener.open(&k.session(&session)?.dir)
+}
+
+#[tauri::command(async)]
+fn terminal_attach(k: K, id: u32, output: Channel<InvokeResponseBody>) -> Res<()> {
+    k.attach(id, output)
+}
+
+/// Commande synchrone : les touches doivent arriver dans l'ordre de frappe.
+#[tauri::command]
+fn terminal_write(k: K, id: u32, data: String) -> Res<()> {
+    k.write(id, &data)
+}
+
+#[tauri::command(async)]
+fn terminal_resize(k: K, id: u32, cols: u16, rows: u16) -> Res<()> {
+    k.resize(id, cols, rows)
+}
+
+#[tauri::command(async)]
+fn terminal_close(k: K, id: u32) -> Res<()> {
+    k.close(id)
+}
+
 fn show(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
@@ -311,7 +422,7 @@ fn reload_after_crash(app: &tauri::App) -> tauri::Result<()> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if let Some(code) = win::elevated_main(&args) {
+    if let Some(code) = win::elevated_main(&args).or_else(|| claude::status_main(&args)) {
         std::process::exit(code);
     }
     tauri::Builder::default()
@@ -319,16 +430,20 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             app.manage(Core::new(&app.path().app_data_dir()?)?);
+            app.manage(Arc::new(Claude::new(&app.path().app_data_dir()?)));
             app.manage(Forges { github: Forge::new(Kind::Github), gitlab: Forge::new(Kind::Gitlab) });
             let open = MenuItem::with_id(app, "open", "Ouvrir Portique", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Arrêter les projets et quitter", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Tout arrêter et quitter", true, None::<&str>)?;
             let mut tray = TrayIconBuilder::new()
                 .tooltip("Portique")
                 .menu(&Menu::with_items(app, &[&open, &quit])?)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, e| match e.id.as_ref() {
                     "open" => show(app),
-                    "quit" => app.exit(0),
+                    "quit" => {
+                        app.state::<Arc<Claude>>().close_all();
+                        app.exit(0)
+                    }
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, e| {
@@ -341,12 +456,15 @@ fn main() {
             }
             tray.build(app)?;
             reload_after_crash(app)?;
+            if let Some(h) = app.get_webview_window("main").and_then(|w| w.hwnd().ok()) {
+                win::tint_title_bar(h.0);
+            }
             Ok(())
         })
-        // Tant qu'un projet tourne, fermer la fenêtre la range près de l'horloge.
+        // Tant qu'un projet ou une session Claude tourne, fermer la fenêtre la range près de l'horloge.
         .on_window_event(|w, e| {
             if let WindowEvent::CloseRequested { api, .. } = e {
-                if w.state::<Arc<Core>>().any_active() {
+                if w.state::<Arc<Core>>().any_active() || w.state::<Arc<Claude>>().any_open() {
                     api.prevent_close();
                     let _ = w.hide();
                 }
@@ -355,7 +473,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             snapshot, add_project, update_project, remove_project, review_project, approve_project, start_project,
             stop_project, project_logs, free_port, set_service, set_container, container_logs, open_docker, open_port,
-            open_folder, journal, service_logs, docker_storage, docker_delete, list_packages, check_packages, search_packages, package_info, install_package, remove_package, forge_status, forge_connect, forge_cancel, forge_disconnect, forge_repos, forge_requests, forge_clone, open_page
+            open_folder, journal, service_logs, docker_storage, docker_delete, list_packages, check_packages, search_packages, package_info, install_package, remove_package, forge_status, forge_connect, forge_cancel, forge_disconnect, forge_repos, forge_requests, forge_clone, open_page,
+            claude_sessions, claude_account, claude_start, open_session_folder, terminal_attach, terminal_write, terminal_resize, terminal_close
         ])
         .run(tauri::generate_context!())
         .expect("Portique n'a pas pu démarrer");

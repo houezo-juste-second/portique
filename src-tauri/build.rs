@@ -3,6 +3,7 @@ const COMMANDS: &[&str] = &[
     "stop_project", "project_logs", "free_port", "set_service", "set_container", "container_logs", "open_docker",
     "open_port", "open_folder", "journal",
     "service_logs", "docker_storage", "docker_delete", "list_packages", "check_packages", "search_packages", "package_info", "install_package", "remove_package", "forge_status", "forge_connect", "forge_cancel", "forge_disconnect", "forge_repos", "forge_requests", "forge_clone", "open_page",
+    "claude_sessions", "claude_account", "claude_start", "open_session_folder", "terminal_attach", "terminal_write", "terminal_resize", "terminal_close",
 ];
 
 fn main() {

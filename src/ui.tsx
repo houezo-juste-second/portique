@@ -81,3 +81,18 @@ export function Output({ lines, empty }: { lines: string[]; empty: string }) {
     </div>
   );
 }
+
+const PATHS = {
+  projects: "M4 6h16M4 12h16M4 18h10",
+  claude: "M4 5h16v11H9l-5 4zM8 9l2 2-2 2M12 13h4",
+  ports: "M12 6v15M5 14c0 4 3 7 7 7s7-3 7-7M8 9h8M12 2a2 2 0 1 0 .1 0",
+  services: "M4 5h16v5H4zM4 14h16v5H4zM8 7.5h.1M8 16.5h.1",
+  docker: "M3 12h18c0 5-4 8-9 8s-9-3-9-8zM6 12V8h4v4M10 12V8h4v4M10 8V4h4v4",
+  packages: "M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8",
+  forges: "M7 8v8M7 4a2 2 0 1 0 .1 0M7 16a2 2 0 1 0 .1 0M17 5a2 2 0 1 0 .1 0M17 9c0 4-4 4-10 4",
+  journal: "M6 3h12v18H6zM9 8h6M9 12h6M9 16h3",
+  look: "M4 7h9M17 7h3M15 5a2 2 0 1 0 .1 0M4 17h3M11 17h9M9 15a2 2 0 1 0 .1 0",
+};
+export function Icon({ name }: { name: keyof typeof PATHS }) {
+  return <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d={PATHS[name]} /></svg>;
+}

@@ -51,6 +51,23 @@ impl Drop for Handle {
     }
 }
 
+/// Chemin court de Windows (`C:/PROGRA~1`), sans espace quand le disque le permet.
+pub fn short_path(p: &std::path::Path) -> Option<String> {
+    let mut b = [0u16; 1024];
+    let n = unsafe { windows_sys::Win32::Storage::FileSystem::GetShortPathNameW(wide(p.to_str()?).as_ptr(), b.as_mut_ptr(), b.len() as u32) };
+    (n > 0 && (n as usize) < b.len()).then(|| from_wide(&b))
+}
+
+/// Barre de titre de la couleur du ciel, pour que le décor semble commencer tout en haut.
+pub fn tint_title_bar(window: *mut c_void) {
+    use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE};
+    // 0x00BBGGRR ; la même couleur que le haut de `Scene.tsx`.
+    for (what, value) in [(DWMWA_USE_IMMERSIVE_DARK_MODE, 1u32), (DWMWA_CAPTION_COLOR, 0x003d4612), (DWMWA_TEXT_COLOR, 0x00f0f5ed)] {
+        // Refusé avant Windows 11 : la barre garde alors sa couleur d'origine.
+        unsafe { DwmSetWindowAttribute(window as _, what as u32, (&value as *const u32).cast(), size_of::<u32>() as u32) };
+    }
+}
+
 // ---------------------------------------------------------------- ports
 
 #[derive(Clone, Debug, PartialEq)]

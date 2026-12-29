@@ -1,4 +1,4 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 
 export type Phase =
   | { kind: "stopped" | "running" | "stopping" }
@@ -79,7 +79,29 @@ export interface Snapshot {
   ports: PortRow[];
   services: Service[];
   docker: { engine: "absent" | "off" | "starting" | "on"; containers: Container[] };
+  terminals: { id: number; session: string | null; dir: string; over: boolean; context: number | null }[];
+  usage: Usage | null;
+  editors: Exclude<Opener, "folder">[];
 }
+
+export type Opener = "folder" | "code" | "antigravity";
+
+interface UsageWindow { used: number; resets: number }
+export interface Usage { at: number; fiveHour: UsageWindow | null; sevenDay: UsageWindow | null }
+
+export interface ClaudeAccount { installed: boolean; loggedIn: boolean; email: string; plan: string }
+
+export interface Session {
+  id: string;
+  title: string;
+  dir: string;
+  exists: boolean;
+  updated: number;
+  pid: number | null;
+}
+
+export type Start = { kind: "new" } | { kind: "resume" | "fork" | "move"; session: string };
+export type Place = { kind: "own" | "pick" } | { kind: "project"; id: string } | { kind: "session"; session: string };
 
 export interface Review {
   fingerprint: string;
@@ -165,7 +187,19 @@ export const api = {
   containerLogs: (container: string) => call<string[]>("container_logs", { container }),
   openDocker: () => call<void>("open_docker"),
   openPort: (port: number) => call<void>("open_port", { port }),
-  openFolder: (id: string, editor: boolean) => call<void>("open_folder", { id, editor }),
+  openFolder: (id: string, opener: Opener) => call<void>("open_folder", { id, opener }),
+  sessions: () => call<Session[]>("claude_sessions"),
+  account: (fresh: boolean) => call<ClaudeAccount>("claude_account", { fresh }),
+  startClaude: (start: Start, place: Place, cols: number, rows: number) => call<number | null>("claude_start", { start, place, cols, rows }),
+  openSessionFolder: (session: string, opener: Opener) => call<void>("open_session_folder", { session, opener }),
+  attach: async (id: number, onData: (b: Uint8Array) => void) => {
+    if (import.meta.env.DEV && !isTauri()) return (await import("./demo")).attach(id, onData);
+    const output = new Channel<ArrayBuffer>((b) => onData(new Uint8Array(b)));
+    return invoke<void>("terminal_attach", { id, output });
+  },
+  write: (id: number, data: string) => call<void>("terminal_write", { id, data }),
+  resize: (id: number, cols: number, rows: number) => call<void>("terminal_resize", { id, cols, rows }),
+  closeTerminal: (id: number) => call<void>("terminal_close", { id }),
   serviceLogs: (service: string) => call<string[]>("service_logs", { service }),
   dockerStorage: () => call<Storage>("docker_storage"),
   dockerDelete: (kind: string, target: string, label: string) => call<void>("docker_delete", { kind, target, label }),
