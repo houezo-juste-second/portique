@@ -20,22 +20,44 @@ const screens = new Map<number, Screen>();
 /** Taille du dernier terminal affiché, pour que Claude démarre déjà à la bonne largeur. */
 export const lastSize = { cols: 100, rows: 30 };
 
+/** Après le relâchement de la souris : sinon il compte comme un clic à côté du menu, qui se referme aussitôt. */
+const link = (e: MouseEvent, url: string) => { setTimeout(() => linkMenu(url, e.clientX, e.clientY + 8)); };
+
 function copy(term: Xterm) {
   navigator.clipboard.writeText(term.getSelection()).catch(() => {});
   term.clearSelection();
 }
 
-/** Souris comme dans PowerShell : glisser sélectionne, clic droit copie ou colle. */
+/** Souris comme dans PowerShell : glisser sélectionne, clic droit copie ou colle. Un simple clic revient à Claude. */
 function mouse(term: Xterm, el: HTMLElement) {
   // Claude peut capter la souris, et la sélection ne serait plus copiable. xterm la garde pour lui avec Maj :
   // on fait comme si la touche était enfoncée. La molette reste à Claude, ainsi que Alt + clic.
+  let passing = false;
+  let forget = () => {};
   el.addEventListener("mousedown", (e) => {
-    if (e.button !== 0 || e.shiftKey || e.altKey || e.ctrlKey || term.modes.mouseTrackingMode === "none") return;
+    if (passing || e.button !== 0 || e.shiftKey || e.altKey || e.ctrlKey || term.modes.mouseTrackingMode === "none") return;
     e.stopImmediatePropagation();
     e.preventDefault();
     const { clientX, clientY, screenX, screenY, detail, buttons } = e;
     e.target!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window, shiftKey: true, button: 0, buttons, clientX, clientY, screenX, screenY, detail }));
     term.focus();
+    forget();
+    // Relâché sans avoir glissé : c'était un clic, on le rend à Claude, qui y place son curseur. Un lien garde son menu.
+    if (detail !== 1 || el.querySelector(".xterm-cursor-pointer")) return;
+    const target = e.target!;
+    const up = (u: MouseEvent) => {
+      if (u.button !== 0) return;
+      forget();
+      if (Math.hypot(u.clientX - clientX, u.clientY - clientY) > 4) return;
+      setTimeout(() => {
+        if (term.hasSelection() || term.modes.mouseTrackingMode === "none") return;
+        passing = true;
+        for (const type of ["mousedown", "mouseup"]) target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window, button: 0, clientX, clientY, screenX, screenY, detail: 1 }));
+        passing = false;
+      });
+    };
+    forget = () => document.removeEventListener("mouseup", up, true);
+    document.addEventListener("mouseup", up, true);
   }, true);
   for (const type of ["mousedown", "mouseup"] as const) el.addEventListener(type, (e) => { if (e.button === 2) e.stopImmediatePropagation(); }, true);
   el.addEventListener("contextmenu", (e) => {
@@ -60,11 +82,11 @@ function create(id: number, size: number, onError: (e: string) => void): Screen 
     theme: THEME, allowTransparency: true, fontFamily: '"Cascadia Mono", Consolas, monospace', fontWeightBold: 700, fontSize: size, lineHeight: 1.15, scrollback: 5000,
     cursorBlink: true, minimumContrastRatio: 4.5, windowsPty: { backend: "conpty", buildNumber: 22000 },
     // Le texte d'un lien peut cacher une autre adresse : le menu montre la vraie avant d'ouvrir.
-    linkHandler: { activate: (e, url) => linkMenu(url, e.clientX, e.clientY + 8), allowNonHttpProtocols: false },
+    linkHandler: { activate: link, allowNonHttpProtocols: false },
   });
   const fit = new FitAddon();
   term.loadAddon(fit);
-  term.loadAddon(new WebLinksAddon((e, url) => linkMenu(url, e.clientX, e.clientY + 8)));
+  term.loadAddon(new WebLinksAddon(link));
   const send = (data: string) => { api.write(id, data).catch(() => { /* session terminée : l'onglet le dit déjà */ }); };
   term.onData(send);
   term.attachCustomKeyEventHandler((e) => {

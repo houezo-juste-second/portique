@@ -104,7 +104,7 @@ export async function answer(cmd: string, a: any): Promise<unknown> {
       s.terminals.push({ id, session: a.start.kind === "fork" ? null : old?.id ?? null, dir: old?.dir ?? "C:\\dev\\boutique", over: false, context: 34, news: id === 1 ? null : "ask" });
       return id;
     }
-    case "terminal_write": say(a.id, a.data === "\r" ? "\r\n> " : a.data); return;
+    case "terminal_write": document.body.dataset.typed = `${document.body.dataset.typed ?? ""}${a.data}`; say(a.id, a.data === "\r" ? "\r\n> " : a.data); return;
     case "terminal_close": s.terminals = s.terminals.filter((t) => t.id !== a.id); return;
     case "get_prefs": return structuredClone(prefs);
     case "set_prefs": prefs = a.prefs; document.body.dataset.prefs = JSON.stringify(prefs); return;

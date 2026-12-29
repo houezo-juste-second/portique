@@ -1,11 +1,11 @@
 # Charte graphique : la rade
 
-**Concept.** Un port au crépuscule, immobile, derrière des panneaux translucides. Les projets et Claude tiennent sur le même écran. Le bureau de Windows n'est jamais visible.
+**Concept.** Un port au crépuscule, bercé par une houle lente, derrière des panneaux translucides. Les projets et Claude tiennent sur le même écran. Le bureau de Windows n'est jamais visible.
 
 | Rôle | Couleur |
 |---|---|
 | Ciel, du haut vers l'horizon (la barre de titre reprend la première) | `#12463d`, `#4f9384`, `#f6bd8d` |
-| Panneaux | `#08201b`, opaque à 80 % par défaut |
+| Panneaux | `#08201b`, opaque à 72 % par défaut |
 | Fenêtres modales | `#12332b`, opaque |
 | Encre, encre secondaire | `#edf5f0`, `#bcd1c8` |
 | Jaune (action principale, vue active) | `#ffc933` |
@@ -20,7 +20,7 @@
 - **Partage de l'espace :** la largeur de la liste et la hauteur de la sortie se règlent en glissant, ou aux flèches. Double-clic pour revenir à l'origine.
 - **États :** jamais la couleur seule. Le point est plein en marche, vide à l'arrêt, barré en erreur.
 - **Terminal :** fond transparent, sur le même voile que le panneau.
-- **Mouvement :** un seul, le point en cours de démarrage. Coupé si Windows demande moins d'animations.
+- **Mouvement :** la houle du décor et le point en cours de démarrage, rien d'autre. La houle vient vers soi, à 20 images par seconde ; elle s'arrête hors de la fenêtre ou si la machine peine. Réglable : animé, très lent, fixe. Fixe par défaut si Windows demande moins d'animations.
 - **Ton :** tutoiement, verbe d'action, conséquence annoncée avant d'agir.
 
 ## Logo : le P levé

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { LOOK, TABS, VIEWS, type Look, type Tab, type View } from "../App";
+import type { Sea } from "../sea";
 import { api, type Level, type LinkChoice, type Prefs, type System } from "../ipc/client";
 import { Icon } from "../ui";
 import { defaultLink, setDefaultLink } from "./Links";
@@ -66,6 +67,7 @@ export function SettingsView({ look, setLook, prefs, setPrefs, check }: {
       <section>
       <h2>Affichage</h2>
       <Slide label="Décor" ends={["Discret", "Très visible"]} min={0} max={23} value={95 - look.veil} text={`Voile à ${look.veil} %`} onChange={(v) => setLook({ ...look, veil: 95 - v })} />
+      <Choice<Sea> label="Mouvement de l'eau" hint="S'arrête dès que tu passes à une autre fenêtre." value={look.sea} options={[["anime", "Animé"], ["lent", "Très lent"], ["fixe", "Fixe"]]} onChange={(sea) => setLook({ ...look, sea })} />
       <Slide label="Texte du terminal" ends={["Petit", "Grand"]} min={12} max={20} value={look.size} text={`${look.size} pixels`} onChange={(size) => setLook({ ...look, size })} />
       <Switch label="Consommation de Claude" hint="En bas de la barre latérale" value={look.usage} onChange={(usage) => setLook({ ...look, usage })} />
       <div className="setting top"><span>Barre latérale<small>Une page masquée reste accessible avec Ctrl+K.</small></span>

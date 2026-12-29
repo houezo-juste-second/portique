@@ -14,6 +14,7 @@ import { ProjectsView } from "./features/Projects";
 import { ServicesView } from "./features/Services";
 import { SettingsView } from "./features/Settings";
 import { Scene } from "./Scene";
+import type { Sea } from "./sea";
 import { UpdateDialog, useUpdate } from "./features/Update";
 import { Icon } from "./ui";
 
@@ -38,12 +39,15 @@ export interface Actions {
 export const VIEWS: [View, string][] = [["projects", "Projets"], ["claude", "Claude"], ["ports", "Ports"], ["services", "Services"], ["docker", "Docker"], ["packages", "Paquets"], ["forges", "Dépôts"], ["journal", "Journal"]];
 export const TABS: [Tab, string][] = [["claude", "Claude"], ["output", "Sortie"], ["commands", "Commandes"], ["git", "Git"], ["settings", "Réglages"]];
 
-export interface Look { veil: number; size: number; usage: boolean; order: View[]; hidden: View[]; start: View | "last"; tab: Tab; reopen: "ask" | "auto" | "off" }
+export interface Look { veil: number; sea: Sea; size: number; usage: boolean; order: View[]; hidden: View[]; start: View | "last"; tab: Tab; reopen: "ask" | "auto" | "off" }
 /** Réglages d'affichage. Le voile garde le texte lisible sur le port, d'où son minimum. */
-export const LOOK: Look = { veil: 80, size: 14, usage: true, order: VIEWS.map((v) => v[0]), hidden: [], start: "projects", tab: "claude", reopen: "ask" };
+export const LOOK: Look = { veil: 72, sea: matchMedia("(prefers-reduced-motion: reduce)").matches ? "fixe" : "anime", size: 14, usage: true, order: VIEWS.map((v) => v[0]), hidden: [], start: "projects", tab: "claude", reopen: "ask" };
 const readLook = (): Look => {
   try {
-    const l: Look = { ...LOOK, ...JSON.parse(localStorage.getItem("apparence") ?? "{}") };
+    const old = JSON.parse(localStorage.getItem("apparence") ?? "{}");
+    // Avant la houle, le voile valait 80 % par défaut : qui n'y a pas touché passe au nouveau.
+    if (!old.sea && old.veil === 80) delete old.veil;
+    const l: Look = { ...LOOK, ...old };
     // Une page ajoutée par une nouvelle version rejoint la liste au lieu de disparaître.
     const known = l.order.filter((v) => LOOK.order.includes(v));
     return { ...l, order: [...known, ...LOOK.order.filter((v) => !known.includes(v))], hidden: l.hidden.filter((v) => v !== "projects") };
@@ -215,7 +219,7 @@ export function App() {
 
   return (
     <div className="app">
-      <Scene />
+      <Scene sea={look.sea} />
       <nav className="quay" aria-label="Sections">
         {shown.map((id, i) => [id, VIEWS.find((v) => v[0] === id)![1], i] as const).map(([id, label, i]) => (
           <button key={id} className="nav" aria-current={view === id ? "page" : undefined} title={`${label}, Ctrl+${i + 1}`} onClick={() => setView(id)}>

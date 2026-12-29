@@ -52,6 +52,7 @@ Usage personnel, Windows 11. Ce document complète le cahier des charges 0.1 et 
 - Un appel à Docker est abandonné s'il ne répond pas : 15 s pour lire, 90 s pour agir.
 - Les ports standards de bases et de files ne sont jamais interrogés en HTTP.
 - Si le moteur d'affichage plante, la fenêtre se recharge et les projets continuent.
+- **Houle (1.7) :** dessinée par la carte graphique (WebGL) dans une image de 1180 pixels de large au plus. Chaque point ne calcule que les vagues qui peuvent le toucher. Sans WebGL, l'eau est dessinée et immobile.
 
 ## Limites connues
 - L'approbation couvre les commandes, pas le code qu'elles appellent : un projet lancé a tes droits.
