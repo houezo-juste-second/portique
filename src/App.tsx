@@ -68,11 +68,13 @@ export function App() {
   const [claudeDir, setClaudeDir] = useState("");
   const [term, setTerm] = useState<number | null>(null);
   const [cloning, setCloning] = useState<CloneSource | null>(null);
-  const [lost, setLost] = useState<Session[]>([]);
+  const [left, setLost] = useState<Session[]>([]);
   const { found: release, check } = useUpdate();
   const [updating, setUpdating] = useState(false);
   const turn = useRef(0);
 
+  // Une session déjà rouverte, par n'importe quel chemin, n'est plus à proposer.
+  const lost = left.filter((s) => !snap?.terminals.some((t) => t.session === s.id));
   const shown = look.order.filter((v) => !look.hidden.includes(v));
 
   const refresh = useCallback(async () => {
@@ -105,8 +107,13 @@ export function App() {
     if (settled.current) { api.forgetLost().catch(() => {}); return; }
     const end = Date.now() + 120000;
     const ask = async () => {
-      if (!settled.current) setLost(await api.lostSessions().catch(() => []));
-      if (settled.current || Date.now() > end) clearInterval(t);
+      if (!settled.current) {
+        const l = await api.lostSessions().catch(() => null);
+        // Tant que la proposition est affichée, on continue : la session a pu être rouverte ailleurs.
+        if (l && !settled.current) { setLost(l); if (l.length || Date.now() < end) return; }
+        else if (!settled.current && Date.now() < end) return;
+      }
+      clearInterval(t);
     };
     const t = setInterval(ask, 2000);
     ask();
