@@ -1,8 +1,10 @@
 import { FitAddon } from "@xterm/addon-fit";
+import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal as Xterm, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef } from "react";
 import { api } from "../ipc/client";
+import { linkMenu } from "./Links";
 
 /** Le fond est transparent : on voit le voile du panneau, puis le port. Ce vert ne sert qu'à calculer le contraste du texte. */
 const THEME: ITheme = {
@@ -22,11 +24,12 @@ function create(id: number, size: number, onError: (e: string) => void): Screen 
   const term = new Xterm({
     theme: THEME, allowTransparency: true, fontFamily: '"Cascadia Mono", Consolas, monospace', fontWeightBold: 700, fontSize: size, lineHeight: 1.15, scrollback: 5000,
     cursorBlink: true, minimumContrastRatio: 4.5, windowsPty: { backend: "conpty", buildNumber: 22000 },
-    // Un lien affiché par un programme n'est jamais ouvert directement.
-    linkHandler: { activate: (_, url) => { navigator.clipboard.writeText(url); }, allowNonHttpProtocols: false },
+    // Le texte d'un lien peut cacher une autre adresse : le menu montre la vraie avant d'ouvrir.
+    linkHandler: { activate: (e, url) => linkMenu(url, e.clientX, e.clientY + 8), allowNonHttpProtocols: false },
   });
   const fit = new FitAddon();
   term.loadAddon(fit);
+  term.loadAddon(new WebLinksAddon((e, url) => linkMenu(url, e.clientX, e.clientY + 8)));
   const send = (data: string) => { api.write(id, data).catch(() => { /* session terminée : l'onglet le dit déjà */ }); };
   term.onData(send);
   term.attachCustomKeyEventHandler((e) => {

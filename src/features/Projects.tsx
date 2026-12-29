@@ -1,8 +1,11 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import type { Actions, Tab } from "../App";
 import { api, type Project, type Settings, type Snapshot } from "../ipc/client";
-import { Empty, Output } from "../ui";
+import { More, Split, Splitter, useSize } from "../Layout";
+import { Empty, Icon, Output } from "../ui";
 import { ProjectClaude, type Desk } from "./Claude";
+import { linkMenu, openLink, OpenButton } from "./Links";
+import { Commands, GitPane, gitText } from "./Work";
 
 const STATE: Record<string, string> = { running: "en marche", stopped: "arrêté", starting: "démarre", stopping: "s'arrête", missing: "introuvable", failed: "en erreur", blocked: "port occupé" };
 
@@ -46,7 +49,7 @@ function Row({ p, open, actions }: { p: Project; open: boolean; actions: Actions
       <div className="head">
         <button className="name" aria-pressed={open} title={p.dir} onClick={(e) => { e.stopPropagation(); actions.select(p.id); }}>{p.name}</button>
         {port != null && (p.livePorts.length
-          ? <button className="port" data-live title={`Ouvrir http://localhost:${port}`} onClick={(e) => { e.stopPropagation(); api.openPort(port); }}>{port}</button>
+          ? <button className="port" data-live title={`Ouvrir http://localhost:${port}`} onClick={(e) => { e.stopPropagation(); openLink(`http://localhost:${port}`, p.id); }}>{port}<Icon name="open" /></button>
           : <span className={`port ${p.conflict ? "bad" : ""}`} title={p.conflict ? "Port occupé" : "Port prévu"}>{port}</span>)}
       </div>
       <div className="head">
@@ -58,11 +61,14 @@ function Row({ p, open, actions }: { p: Project; open: boolean; actions: Actions
         </span>
       </div>
       <Rail p={p} />
+      {gitText(p.git) && <button className="gitline" onClick={(e) => { e.stopPropagation(); actions.select(p.id, "git"); }}><Icon name="forges" />{gitText(p.git)}</button>}
     </li>
   );
 }
 
-function ProjectOutput({ p }: { p: Project }) {
+/** Sortie du projet, ou d'une de ses commandes. */
+export function ProjectOutput({ p, script }: { p: Project; script?: string }) {
+  const key = script == null ? p.id : `${p.id}:${script}`;
   const [lines, setLines] = useState<string[]>([]);
   useEffect(() => {
     let live = true;
@@ -72,7 +78,7 @@ function ProjectOutput({ p }: { p: Project }) {
     setLines([]);
     const loop = async () => {
       try {
-        const c = await api.logs(p.id, run, next);
+        const c = await api.logs(key, run, next);
         if (!live) return;
         const fresh = c.run !== run;
         run = c.run;
@@ -83,8 +89,26 @@ function ProjectOutput({ p }: { p: Project }) {
     };
     loop();
     return () => { live = false; clearTimeout(timer); };
-  }, [p.id]);
-  return <Output lines={lines} empty={`Lance ${p.name} pour voir sa sortie ici.`} />;
+  }, [key]);
+  return <Output lines={lines} empty={script == null ? `Lance ${p.name} pour voir sa sortie ici.` : "Rien d'affiché pour l'instant."} links={{ open: (u) => openLink(u, p.id), menu: (u, x, y) => linkMenu(u, x, y, p.id) }} />;
+}
+
+/** La sortie du projet sous Claude. Repliée tant que le projet n'a rien à montrer, sauf si l'utilisateur en décide autrement. */
+function Docked({ p, children }: { p: Project; children: ReactNode }) {
+  const [height, setHeight] = useSize("hauteur-sortie");
+  const [choice, setChoice] = useState(() => localStorage.getItem("sortie-sous-claude"));
+  const open = choice ? choice === "1" : p.phase.kind !== "stopped";
+  const toggle = () => { const v = open ? "0" : "1"; localStorage.setItem("sortie-sous-claude", v); setChoice(v); };
+  return (
+    <div className="docked" data-open={open || undefined} style={height ? { "--sortie": `${height}px` } as CSSProperties : undefined}>
+      {children}
+      {open && <Splitter label="Hauteur de la sortie" axis="y" side="after" min={90} keep={200} onSize={setHeight} />}
+      <section className="dock" aria-label={`Sortie de ${p.name}`}>
+        <button className="quiet" aria-expanded={open} onClick={toggle}><Icon name="down" />Sortie du projet</button>
+        {open && <ProjectOutput p={p} />}
+      </section>
+    </div>
+  );
 }
 
 function Check({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void }) {
@@ -136,7 +160,7 @@ function SettingsForm({ p, snap, actions }: { p: Project; snap: Snapshot; action
   );
 }
 
-const TABS: [Tab, string][] = [["claude", "Claude"], ["output", "Sortie"], ["settings", "Réglages"]];
+const TABS: [Tab, string][] = [["claude", "Claude"], ["output", "Sortie"], ["commands", "Commandes"], ["git", "Git"], ["settings", "Réglages"]];
 
 export function ProjectsView({ snap, selected, tab, setTab, desk, find, actions }: { snap: Snapshot; selected: string | null; tab: Tab; setTab: (t: Tab) => void; desk: Desk; find: ReactNode; actions: Actions }) {
   if (!snap.projects.length) {
@@ -144,34 +168,38 @@ export function ProjectsView({ snap, selected, tab, setTab, desk, find, actions 
       <section className="pan">
         <Empty title="Ajoute ton premier projet">
           <p>Choisis un dossier qui contient un package.json ou un fichier Docker Compose. Portique repère son script, son port et la base dont il a besoin, puis lance le tout d'un clic.</p>
-          <button className="btn go" onClick={actions.add}>Choisir un dossier</button>
+          <div className="row"><button className="btn go" onClick={actions.add}>Choisir un dossier</button><button className="btn" onClick={() => actions.clone({ kind: "link", url: "" })}>Cloner un dépôt</button></div>
         </Empty>
       </section>
     );
   }
   const p = snap.projects.find((x) => x.id === selected) ?? snap.projects.find((x) => x.phase.kind === "running") ?? snap.projects[0];
   return (
-    <div className="split" data-list={desk.list || undefined}>
-      {desk.list && (
+    <Split list={desk.list && (
         <section className="pan side" aria-label="Projets">
           <header>{find}</header>
           <ul className="cards">{snap.projects.map((x) => <Row key={x.id} p={x} open={x.id === p.id} actions={actions} />)}</ul>
-          <button className="btn go wide" onClick={actions.add}>Ajouter un projet</button>
+          <div className="pair"><button className="btn go" onClick={actions.add}>Ajouter un projet</button><button className="btn" onClick={() => actions.clone({ kind: "link", url: "" })}>Cloner</button></div>
         </section>
-      )}
+      )}>
       <section className="pan panel" aria-label={p.name}>
         <header>
           <button className="quiet" aria-expanded={desk.list} onClick={() => desk.setList(!desk.list)}>{desk.list ? "Masquer la liste" : "Projets"}</button>
           <h2>{p.name}</h2>
           <div className="tabs">{TABS.map(([id, label]) => <button key={id} aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}</div>
           <div className="tools">
-            {snap.editors.map((e) => <button key={e} className="quiet" onClick={() => actions.run(() => api.openFolder(p.id, e))}>{e === "code" ? "VS Code" : "Antigravity"}</button>)}
-            <button className="quiet" title={p.dir} onClick={() => actions.run(() => api.openFolder(p.id, "folder"))}>Dossier</button>
+            {p.livePorts[0] != null && <OpenButton main url={`http://localhost:${p.livePorts[0]}`} project={p.id} />}
+            <More label="Ouvrir le projet avec" items={[
+              ...snap.editors.map((e) => ({ label: e === "code" ? "Ouvrir dans VS Code" : "Ouvrir dans Antigravity", go: () => { actions.run(() => api.openFolder(p.id, e)); } })),
+              { label: "Ouvrir le dossier", hint: p.dir, go: () => { actions.run(() => api.openFolder(p.id, "folder")); } },
+            ]} />
           </div>
         </header>
-        {tab === "claude" ? <ProjectClaude key={p.id} p={p} snap={snap} desk={desk} actions={actions} />
-          : tab === "output" ? <ProjectOutput key={p.id} p={p} /> : <SettingsForm key={p.id} p={p} snap={snap} actions={actions} />}
+        {tab === "claude" ? <Docked key={p.id} p={p}><ProjectClaude p={p} snap={snap} desk={desk} actions={actions} /></Docked>
+          : tab === "output" ? <ProjectOutput key={p.id} p={p} />
+          : tab === "commands" ? <Commands key={p.id} p={p} actions={actions} />
+          : tab === "git" ? <GitPane key={p.id} p={p} actions={actions} /> : <SettingsForm key={p.id} p={p} snap={snap} actions={actions} />}
       </section>
-    </div>
+    </Split>
   );
 }

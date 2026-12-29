@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use crate::project::{self, Detected, Project, Settings};
 use crate::store::{now, Store};
 use crate::win::{self, Job, Listener, Proc, Service};
-use crate::docker;
+use crate::{docker, git, links};
 
 type Res<T> = Result<T, String>;
 
@@ -63,6 +63,14 @@ pub struct Link {
     state: String,
 }
 
+/// Une commande du projet lancée à la demande.
+#[derive(Serialize)]
+pub struct Task {
+    script: String,
+    phase: Phase,
+    at: u64,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectView {
@@ -76,6 +84,8 @@ pub struct ProjectView {
     conflict: bool,
     links: Vec<Link>,
     since: Option<u64>,
+    tasks: Vec<Task>,
+    git: Option<git::State>,
 }
 
 #[derive(Serialize)]
@@ -132,6 +142,20 @@ impl Run {
         g.1.push_back(s);
         if g.1.len() > LOG_CAP {
             g.1.pop_front();
+        }
+    }
+    fn halt(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+        {
+            let mut g = self.phase.lock().unwrap();
+            if matches!(*g, Phase::Starting { .. } | Phase::Running) {
+                *g = Phase::Stopping;
+            }
+        }
+        self.job.terminate();
+        let t = Instant::now();
+        while self.active() && t.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(50));
         }
     }
     fn active(&self) -> bool {
@@ -260,6 +284,16 @@ pub struct Core {
     /// Dernière lecture de l'interface : sans fenêtre visible, rien n'est interrogé.
     seen: Mutex<Instant>,
     http: Mutex<HashMap<(u32, u16), (bool, Instant)>>,
+    git: Mutex<HashMap<String, git::State>>,
+}
+
+/// Une commande est rangée sous « projet:commande ». Le nom vide désigne l'installation des dépendances.
+fn task(id: &str, script: &str) -> String {
+    format!("{id}:{script}")
+}
+
+fn root(key: &str) -> &str {
+    key.split(':').next().unwrap_or(key)
 }
 
 impl Core {
@@ -270,6 +304,20 @@ impl Core {
             docker: Mutex::new(docker::State { engine: "off".into(), containers: vec![] }),
             seen: Mutex::new(Instant::now()),
             http: Default::default(),
+            git: Default::default(),
+        });
+        // À part : un gros dépôt lent ne doit pas retarder le reste.
+        let weak = Arc::downgrade(&core);
+        thread::spawn(move || {
+            while let Some(c) = weak.upgrade() {
+                if c.seen.lock().unwrap().elapsed() < Duration::from_secs(8) {
+                    let ids: Vec<String> = c.store.projects.lock().unwrap().iter().map(|p| p.id.clone()).collect();
+                    c.git.lock().unwrap().retain(|k, _| ids.contains(k));
+                    ids.iter().for_each(|id| c.refresh_git(id));
+                }
+                drop(c);
+                thread::sleep(Duration::from_secs(6));
+            }
         });
         let weak = Arc::downgrade(&core);
         thread::spawn(move || {
@@ -290,6 +338,16 @@ impl Core {
         s
     }
 
+    pub fn refresh_git(&self, id: &str) {
+        let Ok(p) = self.store.get(id) else { return };
+        let s = git::state(Path::new(&p.dir));
+        let mut g = self.git.lock().unwrap();
+        match s {
+            Some(s) => g.insert(id.into(), s),
+            None => g.remove(id),
+        };
+    }
+
     fn run_of(&self, id: &str) -> Option<Arc<Run>> {
         self.runs.lock().unwrap().get(id).cloned()
     }
@@ -302,9 +360,10 @@ impl Core {
         let names: HashMap<String, String> =
             self.store.projects.lock().unwrap().iter().map(|p| (p.id.clone(), p.settings.name.clone())).collect();
         let mut jobs = HashMap::new();
-        for (id, r) in self.runs.lock().unwrap().iter().filter(|(_, r)| r.active()) {
+        for (key, r) in self.runs.lock().unwrap().iter().filter(|(_, r)| r.active()) {
+            let id = root(key);
             for pid in r.job.pids() {
-                jobs.insert(pid, (id.clone(), names.get(id).cloned().unwrap_or_default()));
+                jobs.insert(pid, (id.to_string(), names.get(id).cloned().unwrap_or_default()));
             }
         }
         Scan {
@@ -419,7 +478,12 @@ impl Core {
                 .into(),
             });
         }
+        let prefix = task(&p.id, "");
+        let mut tasks: Vec<Task> = self.runs.lock().unwrap().iter().filter_map(|(k, r)| Some(Task { script: k.strip_prefix(&prefix)?.into(), phase: r.phase(), at: r.at })).collect();
+        tasks.sort_by(|a, b| a.script.cmp(&b.script));
         ProjectView {
+            tasks,
+            git: self.git.lock().unwrap().get(&p.id).cloned(),
             trusted: p.approved.as_deref() == Some(&project::review(&p, &d).fingerprint),
             since: run.filter(|r| r.active()).map(|r| r.at),
             expected_port: expected,
@@ -460,7 +524,7 @@ impl Core {
             if v.iter().any(|p| p.id == id) {
                 return Err("Ce projet est déjà dans la liste.".into());
             }
-            v.push(Project { id: id.clone(), dir: text, settings, approved: None });
+            v.push(Project { id: id.clone(), dir: text, settings, approved: None, opens: None });
             Ok(id.clone())
         })
     }
@@ -496,15 +560,22 @@ impl Core {
 
     /// Retire de la liste. Aucun fichier du projet n'est touché.
     pub fn remove(&self, id: &str) -> Res<()> {
-        if self.run_of(id).is_some_and(|r| r.active()) {
-            return Err("Arrête d'abord ce projet.".into());
+        if self.runs.lock().unwrap().iter().any(|(k, r)| root(k) == id && r.active()) {
+            return Err("Arrête d'abord ce projet et ses commandes.".into());
         }
         self.store.edit(|v| {
             v.retain(|p| p.id != id);
             Ok(())
         })?;
-        self.runs.lock().unwrap().remove(id);
+        self.runs.lock().unwrap().retain(|k, _| root(k) != id);
         Ok(())
+    }
+
+    pub fn set_opens(&self, id: &str, t: links::Target) -> Res<()> {
+        self.store.edit(|v| {
+            v.iter_mut().find(|p| p.id == id).ok_or("Projet inconnu.")?.opens = Some(t);
+            Ok(())
+        })
     }
 
     pub fn review(&self, id: &str) -> Res<project::Review> {
@@ -536,20 +607,7 @@ impl Core {
         if p.settings.script.as_ref().is_some_and(|s| !d.scripts.contains_key(s)) {
             return Err("Le script choisi n'existe plus dans package.json.".into());
         }
-        let run = Arc::new(Run {
-            at: now(),
-            phase: Mutex::new(Phase::Starting { step: "Préparation".into() }),
-            logs: Default::default(),
-            job: Job::new().map_err(|e| e.to_string())?,
-            stop: AtomicBool::new(false),
-        });
-        {
-            let mut g = self.runs.lock().unwrap();
-            if g.get(id).is_some_and(|r| r.active()) {
-                return Err("Ce projet est déjà lancé.".into());
-            }
-            g.insert(id.into(), run.clone());
-        }
+        let run = self.begin(id, Phase::Starting { step: "Préparation".into() }, "Ce projet est déjà lancé.")?;
         let me = self.clone();
         thread::spawn(move || {
             let r = me.launch(&run, &p, &d);
@@ -564,6 +622,64 @@ impl Core {
             }
         });
         Ok(())
+    }
+
+    fn begin(&self, key: &str, phase: Phase, twice: &str) -> Res<Arc<Run>> {
+        let run = Arc::new(Run {
+            at: now(),
+            phase: Mutex::new(phase),
+            logs: Default::default(),
+            job: Job::new().map_err(|e| e.to_string())?,
+            stop: AtomicBool::new(false),
+        });
+        let mut g = self.runs.lock().unwrap();
+        if g.get(key).is_some_and(|r| r.active()) {
+            return Err(twice.into());
+        }
+        g.insert(key.into(), run.clone());
+        Ok(run)
+    }
+
+    /// Lance une commande de package.json. `seen` est le texte que l'utilisateur avait sous les yeux :
+    /// s'il a changé depuis, rien n'est exécuté.
+    pub fn run_script(self: &Arc<Self>, id: &str, script: &str, seen: &str) -> Res<()> {
+        let p = self.store.get(id)?;
+        let d = project::detect(Path::new(&p.dir));
+        let install = script.is_empty();
+        if install && d.scripts.is_empty() {
+            return Err("Ce dossier n'a pas de package.json.".into());
+        }
+        if !install {
+            if d.body(script).ok_or("Cette commande n'existe plus dans package.json.")? != seen {
+                return Err("Cette commande vient de changer. Relis-la avant de la lancer.".into());
+            }
+            if d.needs_install {
+                return Err("Installe d'abord les dépendances.".into());
+            }
+            if p.settings.script.as_deref() == Some(script) && self.run_of(id).is_some_and(|r| r.active()) {
+                return Err("Cette commande tourne déjà : c'est celle du bouton « Lancer ».".into());
+            }
+        }
+        let args: &[&str] = if install { &["install"] } else { &["run", script] };
+        let mut cmd = project::pm_command(&d.pm, Path::new(&p.dir), args)?;
+        let run = self.begin(&task(id, script), Phase::Running, "Cette commande tourne déjà.")?;
+        run.line(format!("\u{1b}[2m· {} {}\u{1b}[0m", d.pm, args.join(" ")));
+        thread::spawn(move || {
+            let r = exec(&run, &mut cmd);
+            run.set(match r {
+                _ if run.stop.load(Ordering::SeqCst) => Phase::Failed { message: "Arrêtée".into() },
+                Ok(st) if st.success() => Phase::Stopped,
+                Ok(st) => Phase::Failed { message: st.code().map_or("Échec".into(), |c| format!("Échec, code {c}")) },
+                Err(message) => Phase::Failed { message },
+            });
+        });
+        Ok(())
+    }
+
+    pub fn stop_script(&self, id: &str, script: &str) {
+        if let Some(r) = self.run_of(&task(id, script)) {
+            r.halt();
+        }
     }
 
     fn launch(self: &Arc<Self>, run: &Arc<Run>, p: &Project, d: &Detected) -> Res<()> {
@@ -612,7 +728,7 @@ impl Core {
             // Convention suivie par la plupart des serveurs Node ; sans effet sur les autres.
             cmd.env("PORT", port.to_string());
         }
-        self.watch(run.clone(), expected, s.open_browser);
+        self.watch(run.clone(), expected, s.open_browser.then(|| p.opens.clone().unwrap_or(links::Target::Default)));
         let st = exec(run, &mut cmd)?;
         if st.success() {
             return Ok(());
@@ -624,10 +740,10 @@ impl Core {
     }
 
     /// Passe à « en marche » dès que le projet ouvre un port, puis ouvre le navigateur si demandé.
-    fn watch(self: &Arc<Self>, run: Arc<Run>, expected: Option<u16>, open: bool) {
+    fn watch(self: &Arc<Self>, run: Arc<Run>, expected: Option<u16>, open: Option<links::Target>) {
         thread::spawn(move || {
             let t = Instant::now();
-            let mut opened = !open;
+            let mut opened = open.is_none();
             while run.active() && !run.stop.load(Ordering::SeqCst) && t.elapsed() < Duration::from_secs(120) {
                 thread::sleep(Duration::from_millis(300));
                 let pids = run.job.pids();
@@ -645,7 +761,10 @@ impl Core {
                 if !opened {
                     if let Some(p) = mine.iter().find(|p| is_http(**p)) {
                         opened = true;
-                        let _ = open_url(*p);
+                        let url = format!("http://localhost:{p}");
+                        if let Err(e) = links::open(&url, open.as_ref().unwrap_or(&links::Target::Default)) {
+                            run.line(format!("\u{1b}[33mLe site n'a pas pu s'ouvrir : {e}\u{1b}[0m"));
+                        }
                     }
                 }
                 if opened {
@@ -680,18 +799,7 @@ impl Core {
     pub fn stop(&self, id: &str) -> Res<()> {
         let p = self.store.get(id)?;
         if let Some(r) = self.run_of(id).filter(|r| r.active()) {
-            r.stop.store(true, Ordering::SeqCst);
-            {
-                let mut g = r.phase.lock().unwrap();
-                if matches!(*g, Phase::Starting { .. } | Phase::Running) {
-                    *g = Phase::Stopping;
-                }
-            }
-            r.job.terminate();
-            let t = Instant::now();
-            while r.active() && t.elapsed() < Duration::from_secs(5) {
-                thread::sleep(Duration::from_millis(50));
-            }
+            r.halt();
         }
         if p.settings.compose {
             let d = project::detect(Path::new(&p.dir));
@@ -755,10 +863,6 @@ impl Core {
         self.refresh_docker();
         r
     }
-}
-
-pub fn open_url(port: u16) -> Res<()> {
-    tauri_plugin_opener::open_url(format!("http://localhost:{port}"), None::<&str>).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -833,6 +937,29 @@ mod tests {
         std::fs::write(root.join("app & demo/package.json"), r#"{"scripts":{"dev":"node s.js --x"}}"#).unwrap();
         assert!(!core.snapshot().projects[0].trusted);
         assert!(core.start(&id).unwrap_err().contains("approuvées"));
+        core.remove(&id).unwrap();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn commandes_a_la_demande() {
+        let pkg = r#"{"scripts":{"dev":"node s.js","prebuild":"node -e 1","build":"node -e \"console.log('construit')\"","rate":"node -e \"process.exit(4)\"","long":"node -e \"setInterval(()=>0,999)\""}}"#;
+        let (core, id, root) = setup("cmd", pkg);
+        let body = |s: &str| project::detect(&root.join("app & demo")).body(s).unwrap();
+        assert!(body("build").starts_with("node -e 1\n"));
+        assert!(core.run_script(&id, "build", "autre chose").unwrap_err().contains("changer"));
+        assert!(core.run_script(&id, "absent", "").is_err());
+        let phase = |s: &str| core.snapshot().projects[0].tasks.iter().find(|t| t.script == s).map(|t| t.phase.clone());
+        for s in ["build", "rate", "long"] {
+            core.run_script(&id, s, &body(s)).unwrap();
+        }
+        until("construction finie", || phase("build") == Some(Phase::Stopped));
+        until("échec signalé", || matches!(phase("rate"), Some(Phase::Failed { message }) if message.contains('4')));
+        assert!(core.logs(&task(&id, "build"), 0, 0).lines.iter().any(|l| l == "construit"));
+        assert_eq!(core.snapshot().projects[0].phase, Phase::Stopped, "le projet lui-même n'est pas lancé");
+        assert!(core.run_script(&id, "long", &body("long")).is_err() && core.remove(&id).is_err());
+        core.stop_script(&id, "long");
+        assert!(matches!(phase("long"), Some(Phase::Failed { .. })));
         core.remove(&id).unwrap();
         let _ = std::fs::remove_dir_all(root);
     }

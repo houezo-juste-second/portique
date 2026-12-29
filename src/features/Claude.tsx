@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Actions } from "../App";
 import { api, type ClaudeAccount, type Place, type Project, type Session, type Snapshot, type Start, type Usage } from "../ipc/client";
+import { More, Split, type Item } from "../Layout";
 import { Confirm, Empty, Modal } from "../ui";
 import { dropScreen, lastSize, pasteInto, TerminalPane } from "./Terminal";
 
@@ -63,6 +64,14 @@ export function Terminals({ snap, terms, sessions, load, desk, actions, lead }: 
   const [moving, setMoving] = useState<{ t: Term; s: Session } | null>(null);
   const [busy, setBusy] = useState(false);
   const t = terms.find((x) => x.id === desk.term) ?? terms[0];
+  // Ce terminal est sous les yeux : son signal est lu.
+  const unread = t?.news ? t.id : null;
+  useEffect(() => {
+    const read = () => { if (unread != null && document.hasFocus()) api.readTerminal(unread).catch(() => {}); };
+    read();
+    addEventListener("focus", read);
+    return () => removeEventListener("focus", read);
+  }, [unread]);
   if (!t) return null;
   const session = sessions?.find((s) => s.id === t.session);
   const project = snap.projects.find((p) => same(p.dir, dirOf(t, sessions)));
@@ -95,6 +104,12 @@ export function Terminals({ snap, terms, sessions, load, desk, actions, lead }: 
     pasteInto(t.id, `${p.phase.kind === "failed" ? `${p.name} est en erreur : ${p.phase.message}\n` : ""}Voici la fin de la sortie de ${p.name} :\n\n${lines.join("\n")}\n`);
   });
   const failed = project?.phase.kind === "failed";
+  const items: Item[] = [
+    ...(project && !failed ? [{ label: "Coller la sortie du projet", hint: "Tu relis, puis tu envoies avec Entrée", disabled: t.over, go: () => { share(project); } }] : []),
+    ...(session ? [{ label: "Transférer dans un autre dossier", disabled: busy || t.over, go: () => setMoving({ t, s: session }) }] : []),
+    // Dans un projet, ces éditeurs sont déjà dans le menu du projet.
+    ...(session && lead ? snap.editors.map((e) => ({ label: e === "code" ? "Ouvrir dans VS Code" : "Ouvrir dans Antigravity", go: () => { actions.run(() => api.openSessionFolder(session.id, e)); } })) : []),
+  ];
 
   return (
     <div className="desk">
@@ -103,7 +118,7 @@ export function Terminals({ snap, terms, sessions, load, desk, actions, lead }: 
         <div className="terms">
           {terms.map((x) => (
             <span key={x.id} className="term" data-on={x.id === t.id || undefined}>
-              <button aria-pressed={x.id === t.id} title={`${title(x)}\n${dirOf(x, sessions)}`} onClick={() => desk.setTerm(x.id)}><i className="dot" data-state={x.over ? "stopped" : "running"} />{title(x)}{x.over && " (terminée)"}</button>
+              <button aria-pressed={x.id === t.id} title={`${title(x)}\n${dirOf(x, sessions)}`} onClick={() => desk.setTerm(x.id)}><i className="dot" data-state={x.over ? "stopped" : x.news ? "starting" : "running"} />{title(x)}{x.over ? " (terminée)" : x.id !== t.id && x.news === "ask" ? " (attend ton accord)" : x.id !== t.id && x.news === "done" ? " (a fini)" : ""}</button>
               <button aria-label={`Fermer ${title(x)}`} onClick={() => (x.over ? close(x) : setClosing(x))}>×</button>
             </span>
           ))}
@@ -113,13 +128,10 @@ export function Terminals({ snap, terms, sessions, load, desk, actions, lead }: 
             <i role="meter" aria-label="Contexte utilisé" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(t.context)}><i style={{ width: `${t.context}%` }} /></i>
           </span>
         )}
+        {project && failed && <button className="btn" disabled={t.over} title="Colle les dernières lignes affichées par le projet. Tu relis, puis tu envoies avec Entrée." onClick={() => share(project)}>Coller l'erreur</button>}
+        <More label="Actions de la session" items={items} />
       </header>
       <TerminalPane key={t.id} id={t.id} size={desk.size} onError={(e) => actions.run(() => Promise.reject(e))} />
-      <footer>
-        {project && <button className="btn" disabled={t.over} title="Colle les dernières lignes affichées par le projet. Tu relis, puis tu envoies avec Entrée." onClick={() => share(project)}>{failed ? "Coller l'erreur du projet" : "Coller la sortie du projet"}</button>}
-        {session && <button className="btn" disabled={busy || t.over} onClick={() => setMoving({ t, s: session })}>Transférer</button>}
-        {session && lead && snap.editors.map((e) => <button key={e} className="btn" onClick={() => actions.run(() => api.openSessionFolder(session.id, e))}>{e === "code" ? "VS Code" : "Antigravity"}</button>)}
-      </footer>
       {moving && <Move s={moving.s} open projects={snap.projects} onClose={() => setMoving(null)} onMove={(p) => move(moving, p)} />}
       {closing && (
         <Confirm title="Fermer cette session ?" action="Fermer" onClose={() => setClosing(null)} onConfirm={() => close(closing)}>
@@ -192,8 +204,7 @@ export function ClaudeView({ snap, dir, setDir, desk, actions }: { snap: Snapsho
   const wide = desk.list || !snap.terminals.length;
 
   return (
-    <div className="split" data-list={wide || undefined}>
-      {wide && (
+    <Split list={wide && (
         <section className="pan side" aria-label="Sessions">
           <header>
             <input type="search" aria-label="Chercher une session" placeholder="Chercher une session" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -220,8 +231,8 @@ export function ClaudeView({ snap, dir, setDir, desk, actions }: { snap: Snapsho
                       <div className="more">
                         <p className="path">{s.dir}</p>
                         <div className="row">
-                          <button className="btn" disabled={busy || s.pid != null || here} title={s.pid ? "Ferme d'abord cette session." : undefined} onClick={() => setMoving(s)}>Transférer</button>
-                          {s.exists && snap.editors.map((e) => <button key={e} className="btn" onClick={() => actions.run(() => api.openSessionFolder(s.id, e))}>{e === "code" ? "VS Code" : "Antigravity"}</button>)}
+                          <button className="quiet" disabled={busy || s.pid != null || here} title={s.pid ? "Ferme d'abord cette session." : undefined} onClick={() => setMoving(s)}>Transférer</button>
+                          {s.exists && snap.editors.map((e) => <button key={e} className="quiet" onClick={() => actions.run(() => api.openSessionFolder(s.id, e))}>{e === "code" ? "VS Code" : "Antigravity"}</button>)}
                         </div>
                       </div>
                     )}
@@ -232,7 +243,7 @@ export function ClaudeView({ snap, dir, setDir, desk, actions }: { snap: Snapsho
           )}
           <button className="btn go wide" disabled={busy} title={dir ? undefined : "Choisir un dossier et commencer une session"} onClick={fresh}>{dir ? `Nouvelle session dans ${nameOf(dir)}` : "Nouvelle session…"}</button>
         </section>
-      )}
+      )}>
       <section className="pan" aria-label="Terminal">
         {snap.terminals.length ? (
           <Terminals snap={snap} terms={snap.terminals} sessions={sessions} load={load} desk={desk} actions={actions}
@@ -244,17 +255,24 @@ export function ClaudeView({ snap, dir, setDir, desk, actions }: { snap: Snapsho
         )}
       </section>
       {moving && <Move s={moving} projects={snap.projects} onClose={() => setMoving(null)} onMove={(p) => { setMoving(null); begin({ kind: "move", session: moving.id }, p); }} />}
-    </div>
+    </Split>
   );
+}
+
+/** Heure de remise à zéro, avec la date quand ce n'est pas aujourd'hui. */
+function until(resets: number) {
+  const d = new Date(resets * 1000);
+  const hour = d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString() ? `à ${hour}` : `${d.toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" })} à ${hour}`;
 }
 
 function Meter({ label, w }: { label: string; w: { used: number; resets: number } }) {
   const n = Math.round(w.used);
-  const when = new Date(w.resets * 1000).toLocaleString("fr-FR", { weekday: "long", hour: "2-digit", minute: "2-digit" });
   return (
-    <div className="meter" data-high={n >= 80 || undefined} title={`Remise à zéro : ${when}`}>
+    <div className="meter" data-high={n >= 80 || undefined} title={`Remise à zéro : ${until(w.resets)}`}>
       <span>{label}</span><b>{n} %</b>
       <i role="meter" aria-label={`Utilisation sur ${label}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={n}><i style={{ width: `${n}%` }} /></i>
+      <small>Remise à zéro<br />{until(w.resets)}</small>
     </div>
   );
 }
@@ -277,8 +295,8 @@ export function ClaudeCorner({ usage, onOpen }: { usage: Usage | null; onOpen: (
         Claude {a.plan && a.plan[0].toUpperCase() + a.plan.slice(1)}
       </button>
       {shown && <p className="mail">{a.email || "Adresse inconnue"}</p>}
-      {usage?.fiveHour && <Meter label="5 h" w={usage.fiveHour} />}
-      {usage?.sevenDay && <Meter label="7 j" w={usage.sevenDay} />}
+      {usage?.fiveHour && <Meter label="5 heures" w={usage.fiveHour} />}
+      {usage?.sevenDay && <Meter label="7 jours" w={usage.sevenDay} />}
       <p className="when">{usage ? `Relevé ${ago(usage.at)}` : "Utilisation connue après un premier échange ici."}</p>
     </div>
   );

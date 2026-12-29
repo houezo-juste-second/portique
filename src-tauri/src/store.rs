@@ -131,7 +131,7 @@ mod tests {
         let s = Store::open(&d).unwrap();
         assert!(s.journal().is_empty(), "les entrées de plus de 90 jours partent");
         s.edit(|v| {
-            v.push(Project { id: "a".into(), dir: "C:\\x".into(), settings: Default::default(), approved: None });
+            v.push(Project { id: "a".into(), dir: "C:\\x".into(), settings: Default::default(), approved: None, opens: None });
             Ok(())
         })
         .unwrap();

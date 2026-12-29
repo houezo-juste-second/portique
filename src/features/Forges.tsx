@@ -91,7 +91,6 @@ function Repos({ kind, login, onChange, actions }: { kind: ForgeKind; login: str
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
-  const [cloning, setCloning] = useState<string | null>(null);
   const [leave, setLeave] = useState(false);
   const load = useCallback(() => {
     setError(null);
@@ -99,11 +98,6 @@ function Repos({ kind, login, onChange, actions }: { kind: ForgeKind; login: str
   }, [kind, onChange]);
   useEffect(load, [load]);
   const page = (u: string) => { actions.run(() => api.openPage(u)); };
-  const clone = async (r: Repo) => {
-    setCloning(r.name);
-    await actions.run(async () => { const id = await api.forgeClone(kind, r.name); if (id) actions.select(id, "settings"); });
-    setCloning(null);
-  };
   const shown = list?.filter((r) => `${r.name} ${r.description}`.toLowerCase().includes(q.trim().toLowerCase()));
   return (
     <>
@@ -125,7 +119,7 @@ function Repos({ kind, login, onChange, actions }: { kind: ForgeKind; login: str
                 <td className="nowrap">{ago(r.updated)}</td>
                 <td className="acts">
                   <button className="btn" aria-expanded={open === r.name} onClick={() => setOpen(open === r.name ? null : r.name)}>Demandes</button>
-                  <button className="btn" disabled={cloning !== null} onClick={() => clone(r)}>{cloning === r.name ? "Clonage…" : "Cloner"}</button>
+                  <button className="btn" onClick={() => actions.clone({ kind: "forge", forge: kind, repo: r.name })}>Cloner</button>
                 </td>
               </tr>
             ))}

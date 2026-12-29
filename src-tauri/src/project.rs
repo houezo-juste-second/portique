@@ -44,6 +44,9 @@ pub struct Project {
     /// Empreinte des commandes que l'utilisateur a acceptées.
     #[serde(default)]
     pub approved: Option<String>,
+    /// Où ouvrir son site au lancement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opens: Option<crate::links::Target>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -130,6 +133,13 @@ pub fn valid_script(s: &str) -> bool {
 }
 
 impl Detected {
+    /// Ce qu'exécute un script, avec ceux que npm lance avant et après.
+    pub fn body(&self, name: &str) -> Option<String> {
+        self.scripts.get(name)?;
+        let all = [format!("pre{name}"), name.into(), format!("post{name}")];
+        Some(all.iter().filter_map(|n| self.scripts.get(n)).cloned().collect::<Vec<_>>().join("\n"))
+    }
+
     /// Port attendu : celui écrit dans le script, sinon celui du framework.
     pub fn guess_port(&self, script: Option<&str>) -> Option<u16> {
         let body = self.scripts.get(script?)?;
@@ -256,6 +266,7 @@ mod tests {
             dir: dir.display().to_string(),
             settings: Settings { script: Some(script.into()), ..Default::default() },
             approved: None,
+            opens: None,
         }
     }
 

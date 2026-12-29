@@ -3,12 +3,17 @@
 mod claude;
 mod core;
 mod docker;
+mod exec;
 mod forge;
+mod git;
+mod honey;
 mod packages;
 mod project;
+mod links;
 mod pty;
 mod service_logs;
 mod store;
+mod update;
 mod win;
 
 use std::path::{Path, PathBuf};
@@ -22,10 +27,12 @@ use tauri_plugin_dialog::DialogExt;
 use crate::claude::Claude;
 use crate::core::{Core, LogChunk, Snapshot};
 use crate::forge::{Forge, Kind};
+use crate::honey::Cloner;
 
 type C<'a> = State<'a, Arc<Core>>;
 type F<'a> = State<'a, Forges>;
 type K<'a> = State<'a, Arc<Claude>>;
+type H<'a> = State<'a, Arc<Cloner>>;
 type Res<T> = Result<T, String>;
 
 struct Forges {
@@ -73,12 +80,15 @@ struct View {
     terminals: Vec<claude::Terminal>,
     usage: Option<claude::Usage>,
     editors: Vec<Opener>,
+    clone: Option<honey::View>,
+    /// Terminal à montrer après un clic sur une notification.
+    show: Option<u32>,
 }
 
 #[tauri::command(async)]
-fn snapshot(c: C, k: K) -> View {
+fn snapshot(c: C, k: K, h: H) -> View {
     let editors = [Opener::Code, Opener::Antigravity].into_iter().filter(|o| o.exe().is_some()).collect();
-    View { machine: c.snapshot(), terminals: k.terminals(), usage: k.usage(), editors }
+    View { machine: c.snapshot(), terminals: k.terminals(), usage: k.usage(), editors, clone: h.view(), show: k.take_wanted() }
 }
 
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
@@ -193,8 +203,13 @@ fn open_docker() -> Res<()> {
 }
 
 #[tauri::command(async)]
-fn open_port(port: u16) -> Res<()> {
-    core::open_url(port)
+fn link_choices() -> Vec<links::Choice> {
+    links::choices()
+}
+
+#[tauri::command(async)]
+fn open_link(url: String, target: links::Target) -> Res<()> {
+    links::open(&url, &target)
 }
 
 #[tauri::command(async)]
@@ -253,7 +268,12 @@ fn package_info(app: AppHandle, package: String, version: String) -> Res<package
 
 #[tauri::command(async)]
 fn install_package(c: C, id: String, package: String, version: String, dev: bool) -> Res<()> {
-    let r = c.trusted_dir(&id).and_then(|(dir, d)| packages::install(&dir, &d, &package, &version, dev));
+    let safe = if packages::valid_name(&package) && packages::valid_version(&version) && honey::known_malware(&package, &version) {
+        Err(format!("HoneyClone a arrêté l'installation : {package}@{version} est un malware connu."))
+    } else {
+        c.trusted_dir(&id)
+    };
+    let r = safe.and_then(|(dir, d)| packages::install(&dir, &d, &package, &version, dev));
     logged(&c, "Installer un paquet", &format!("{package}@{version} dans {}", name(&c, &id)), r)
 }
 
@@ -304,14 +324,113 @@ fn forge_requests(f: F, forge: Kind, repo: String) -> Res<Vec<forge::Request>> {
     f.of(forge).requests(&repo)
 }
 
-/// Clone, puis ajoute le dépôt aux projets s'il s'y prête. Renvoie l'identifiant du projet, ou rien.
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum Source {
+    Link { url: String },
+    Forge { forge: Kind, repo: String },
+}
+
+/// Un dépôt gardé rejoint les projets s'il s'y prête. Le journal retient ce que HoneyClone en disait.
+fn adder(c: &Arc<Core>) -> Arc<dyn Fn(&str, &Path) -> Option<String> + Send + Sync> {
+    let c = c.clone();
+    Arc::new(move |level, dir| {
+        let how = match level { "clean" => "Cloner un dépôt", "suspect" => "Cloner malgré des signes suspects", _ => "Cloner sans vérification" };
+        c.store.log(how, &dir.display().to_string(), &Ok(()));
+        c.add(dir).ok()
+    })
+}
+
+/// Clone à l'écart, puis fait vérifier par HoneyClone. Renvoie faux si le choix du dossier est annulé.
 #[tauri::command(async)]
-fn forge_clone(app: AppHandle, c: C, f: F, forge: Kind, repo: String) -> Res<Option<String>> {
-    let title = "Choisir où cloner le dépôt";
-    let Some(p) = app.dialog().file().set_title(title).blocking_pick_folder() else { return Ok(None) };
-    let parent = p.into_path().map_err(|e| e.to_string())?;
-    let dir = logged(&c, "Cloner un dépôt", &repo, f.of(forge).clone_repo(&repo, &parent))?;
-    Ok(c.add(&dir).ok())
+fn clone_start(app: AppHandle, c: C, f: F, h: H, source: Source, thorough: bool) -> Res<bool> {
+    let name = match &source {
+        Source::Link { url } => honey::link(url)?.1,
+        Source::Forge { repo, .. } if !forge::valid_repo(repo) => return Err("Nom de dépôt invalide.".into()),
+        Source::Forge { repo, .. } => repo.rsplit('/').next().unwrap_or(repo).to_string(),
+    };
+    let Some(p) = app.dialog().file().set_title(format!("Choisir où ranger {name}")).blocking_pick_folder() else { return Ok(false) };
+    let parent = dunce::simplified(&p.into_path().map_err(|e| e.to_string())?).to_path_buf();
+    let make: Box<dyn FnOnce(&Path) -> Res<std::process::Command> + Send> = match source {
+        Source::Link { url } => {
+            let url = honey::link(&url)?.0;
+            Box::new(move |d| honey::clone_link(&url, d))
+        }
+        Source::Forge { forge, repo } => {
+            let f = f.of(forge).clone();
+            Box::new(move |d| f.clone_repo(&repo, d))
+        }
+    };
+    h.start(&name, &parent, thorough, make, adder(&c)).map(|_| true)
+}
+
+#[tauri::command(async)]
+fn clone_decide(c: C, h: H, answer: String) -> Res<()> {
+    h.decide(&answer, adder(&c))
+}
+
+#[tauri::command(async)]
+fn clone_cancel(h: H) {
+    h.cancel()
+}
+
+#[tauri::command(async)]
+fn run_script(c: C, id: String, script: String, seen: String) -> Res<()> {
+    let what = if script.is_empty() { "installer les dépendances" } else { &script };
+    logged(&c, "Lancer une commande", &format!("{what} dans {}", name(&c, &id)), c.run_script(&id, &script, &seen))
+}
+
+#[tauri::command(async)]
+fn stop_script(c: C, id: String, script: String) {
+    c.stop_script(&id, &script)
+}
+
+#[tauri::command(async)]
+fn set_link_target(c: C, id: String, target: links::Target) -> Res<()> {
+    c.set_opens(&id, target)
+}
+
+fn dir_of(c: &Core, id: &str) -> Res<PathBuf> {
+    Ok(PathBuf::from(c.store.get(id)?.dir))
+}
+
+#[tauri::command(async)]
+fn git_changes(c: C, id: String) -> Res<Vec<git::Change>> {
+    git::changes(&dir_of(&c, &id)?)
+}
+
+#[tauri::command(async)]
+fn git_save(c: C, id: String, message: String, paths: Vec<String>) -> Res<()> {
+    let r = dir_of(&c, &id).and_then(|d| git::save(&d, &message, &paths));
+    c.refresh_git(&id);
+    logged(&c, "Enregistrer dans git", &name(&c, &id), r)
+}
+
+#[tauri::command(async)]
+fn git_sync(c: C, id: String, action: String) -> Res<()> {
+    let (label, f): (&str, fn(&Path) -> Res<()>) = match action.as_str() {
+        "push" => ("Envoyer en ligne", git::push),
+        "pull" => ("Récupérer depuis le serveur", git::pull),
+        _ => ("", git::fetch),
+    };
+    let r = dir_of(&c, &id).and_then(|d| f(&d));
+    c.refresh_git(&id);
+    if label.is_empty() { r } else { logged(&c, label, &name(&c, &id), r) }
+}
+
+#[tauri::command(async)]
+fn claude_lost(k: K) -> Vec<claude::Session> {
+    k.lost()
+}
+
+#[tauri::command(async)]
+fn claude_forget(k: K) {
+    k.forget_lost()
+}
+
+#[tauri::command(async)]
+fn terminal_read(k: K, id: u32) {
+    k.read(id)
 }
 
 #[tauri::command(async)]
@@ -392,6 +511,36 @@ fn terminal_close(k: K, id: u32) -> Res<()> {
     k.close(id)
 }
 
+/// Prévient quand Claude a fini ou attend, seulement si la fenêtre n'est pas sous les yeux.
+fn announce(app: &AppHandle, id: u32, news: claude::News, title: &str) {
+    use tauri_winrt_notification::Toast;
+    let Some(w) = app.get_webview_window("main") else { return };
+    if w.is_focused().unwrap_or(false) {
+        return;
+    }
+    let _ = w.request_user_attention(Some(tauri::UserAttentionType::Informational));
+    let head = if news == claude::News::Ask { "Claude attend ton accord" } else { "Claude a fini" };
+    let a = app.clone();
+    let _ = Toast::new(&app.config().identifier)
+        .title(head)
+        .text1(title)
+        .on_activated(move |_| {
+            a.state::<Arc<Claude>>().want(id);
+            show(&a);
+            Ok(())
+        })
+        .show();
+}
+
+fn watch_claude(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        for (id, news, title) in app.state::<Arc<Claude>>().tick() {
+            announce(&app, id, news, &title);
+        }
+    });
+}
+
 fn show(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
@@ -428,9 +577,12 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            std::env::set_var(claude::DATA, app.path().app_data_dir()?);
             app.manage(Core::new(&app.path().app_data_dir()?)?);
             app.manage(Arc::new(Claude::new(&app.path().app_data_dir()?)));
+            app.manage(Cloner::new(&app.path().app_data_dir()?));
             app.manage(Forges { github: Forge::new(Kind::Github), gitlab: Forge::new(Kind::Gitlab) });
             let open = MenuItem::with_id(app, "open", "Ouvrir Portique", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Tout arrêter et quitter", true, None::<&str>)?;
@@ -442,6 +594,7 @@ fn main() {
                     "open" => show(app),
                     "quit" => {
                         app.state::<Arc<Claude>>().close_all();
+                        app.state::<Arc<Cloner>>().close();
                         app.exit(0)
                     }
                     _ => {}
@@ -456,6 +609,7 @@ fn main() {
             }
             tray.build(app)?;
             reload_after_crash(app)?;
+            watch_claude(app.handle().clone());
             if let Some(h) = app.get_webview_window("main").and_then(|w| w.hwnd().ok()) {
                 win::tint_title_bar(h.0);
             }
@@ -472,8 +626,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             snapshot, add_project, update_project, remove_project, review_project, approve_project, start_project,
-            stop_project, project_logs, free_port, set_service, set_container, container_logs, open_docker, open_port,
-            open_folder, journal, service_logs, docker_storage, docker_delete, list_packages, check_packages, search_packages, package_info, install_package, remove_package, forge_status, forge_connect, forge_cancel, forge_disconnect, forge_repos, forge_requests, forge_clone, open_page,
+            stop_project, project_logs, free_port, set_service, set_container, container_logs, open_docker,
+            open_folder, link_choices, open_link, journal, service_logs, docker_storage, docker_delete, list_packages, check_packages, search_packages, package_info, install_package, remove_package, forge_status, forge_connect, forge_cancel, forge_disconnect, forge_repos, forge_requests, open_page, clone_start, clone_decide, clone_cancel, run_script, stop_script, set_link_target, git_changes, git_save, git_sync, claude_lost, claude_forget, terminal_read, update::update_check, update::update_install,
             claude_sessions, claude_account, claude_start, open_session_folder, terminal_attach, terminal_write, terminal_resize, terminal_close
         ])
         .run(tauri::generate_context!())

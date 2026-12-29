@@ -156,8 +156,14 @@ impl Pty {
         }
     }
 
-    pub fn wait(&self) {
-        unsafe { WaitForSingleObject(self.process, INFINITE) };
+    /// Attend la fin du programme et donne son code de sortie.
+    pub fn wait(&self) -> u32 {
+        let mut code = 1;
+        unsafe {
+            WaitForSingleObject(self.process, INFINITE);
+            GetExitCodeProcess(self.process, &mut code);
+        }
+        code
     }
 
     /// Comme la croix d'une fenêtre PowerShell : Windows prévient le programme, puis l'arrête.

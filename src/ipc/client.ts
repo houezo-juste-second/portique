@@ -56,7 +56,21 @@ export interface Project extends Settings {
   conflict: boolean;
   links: Link[];
   since: number | null;
+  tasks: { script: string; phase: Phase; at: number }[];
+  git: GitState | null;
 }
+
+export interface GitState { branch: string; upstream: boolean; ahead: number; behind: number; changed: number }
+export interface GitChange { path: string; from: string | null; state: "new" | "changed" | "deleted" | "renamed" | "conflict"; secret: boolean }
+
+export interface Verdict { level: "clean" | "suspect" | "caught" | "unknown"; reasons: string[]; note: string; deep: boolean }
+export type CloneSource = { kind: "link"; url: string } | { kind: "forge"; forge: ForgeKind; repo: string };
+export type CloneView = { name: string } & (
+  | { kind: "working"; step: string }
+  | { kind: "ask"; verdict: Verdict }
+  | { kind: "refused"; verdict: Verdict }
+  | { kind: "done"; project: string | null; dir: string; verdict: Verdict }
+  | { kind: "failed"; message: string });
 
 export interface Service {
   name: string;
@@ -79,12 +93,17 @@ export interface Snapshot {
   ports: PortRow[];
   services: Service[];
   docker: { engine: "absent" | "off" | "starting" | "on"; containers: Container[] };
-  terminals: { id: number; session: string | null; dir: string; over: boolean; context: number | null }[];
+  terminals: { id: number; session: string | null; dir: string; over: boolean; context: number | null; news: "done" | "ask" | null }[];
+  clone: CloneView | null;
+  show: number | null;
   usage: Usage | null;
   editors: Exclude<Opener, "folder">[];
 }
 
 export type Opener = "folder" | "code" | "antigravity";
+
+export type LinkTarget = { kind: "default" | "chrome" | "edge" | "firefox" } | { kind: "avd"; name: string } | { kind: "device"; serial: string };
+export interface LinkChoice { target: LinkTarget; label: string; ready: boolean }
 
 interface UsageWindow { used: number; resets: number }
 export interface Usage { at: number; fiveHour: UsageWindow | null; sevenDay: UsageWindow | null }
@@ -102,6 +121,8 @@ export interface Session {
 
 export type Start = { kind: "new" } | { kind: "resume" | "fork" | "move"; session: string };
 export type Place = { kind: "own" | "pick" } | { kind: "project"; id: string } | { kind: "session"; session: string };
+
+export interface Release { version: string; notes: string }
 
 export interface Review {
   fingerprint: string;
@@ -186,7 +207,8 @@ export const api = {
   setContainer: (container: string, start: boolean) => call<void>("set_container", { container, start }),
   containerLogs: (container: string) => call<string[]>("container_logs", { container }),
   openDocker: () => call<void>("open_docker"),
-  openPort: (port: number) => call<void>("open_port", { port }),
+  linkChoices: () => call<LinkChoice[]>("link_choices"),
+  openLink: (url: string, target: LinkTarget) => call<void>("open_link", { url, target }),
   openFolder: (id: string, opener: Opener) => call<void>("open_folder", { id, opener }),
   sessions: () => call<Session[]>("claude_sessions"),
   account: (fresh: boolean) => call<ClaudeAccount>("claude_account", { fresh }),
@@ -215,7 +237,23 @@ export const api = {
   forgeDisconnect: (forge: ForgeKind) => call<void>("forge_disconnect", { forge }),
   forgeRepos: (forge: ForgeKind) => call<Repo[]>("forge_repos", { forge }),
   forgeRequests: (forge: ForgeKind, repo: string) => call<Request[]>("forge_requests", { forge, repo }),
-  forgeClone: (forge: ForgeKind, repo: string) => call<string | null>("forge_clone", { forge, repo }),
+  cloneStart: (source: CloneSource, thorough: boolean) => call<boolean>("clone_start", { source, thorough }),
+  cloneDecide: (answer: "keep" | "drop" | "deep") => call<void>("clone_decide", { answer }),
+  cloneCancel: () => call<void>("clone_cancel"),
+  runScript: (id: string, script: string, seen: string) => call<void>("run_script", { id, script, seen }),
+  stopScript: (id: string, script: string) => call<void>("stop_script", { id, script }),
+  setLinkTarget: (id: string, target: LinkTarget) => call<void>("set_link_target", { id, target }),
+  gitChanges: (id: string) => call<GitChange[]>("git_changes", { id }),
+  gitSave: (id: string, message: string, paths: string[]) => call<void>("git_save", { id, message, paths }),
+  gitSync: (id: string, action: "push" | "pull" | "fetch") => call<void>("git_sync", { id, action }),
+  lostSessions: () => call<Session[]>("claude_lost"),
+  forgetLost: () => call<void>("claude_forget"),
+  readTerminal: (id: number) => call<void>("terminal_read", { id }),
   openPage: (url: string) => call<void>("open_page", { url }),
   journal: () => call<Entry[]>("journal"),
+  updateCheck: () => call<Release | null>("update_check"),
+  updateInstall: async (onStep: (percent: number) => void) => {
+    if (import.meta.env.DEV && !isTauri()) return (await import("./demo")).update(onStep);
+    return invoke<void>("update_install", { progress: new Channel<number>(onStep) });
+  },
 };

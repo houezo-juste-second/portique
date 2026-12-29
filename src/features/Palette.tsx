@@ -3,6 +3,7 @@ import type { Actions, View } from "../App";
 import { api, type Session, type Snapshot } from "../ipc/client";
 import { Modal } from "../ui";
 import { canFree, ownerText } from "./Dialogs";
+import { openLink } from "./Links";
 
 interface Item { id?: string; label: string; hint: string; go: () => void }
 
@@ -13,9 +14,10 @@ function build(s: Snapshot, a: Actions): Item[] {
   for (const p of s.projects) {
     const up = p.phase.kind === "running" || p.phase.kind === "starting";
     items.push({ label: `${up ? "Arrêter" : "Lancer"} ${p.name}`, hint: "Projet", go: () => (up ? a.stop(p) : a.launch(p)) });
-    if (p.livePorts[0]) items.push({ label: `Ouvrir ${p.name} dans le navigateur`, hint: String(p.livePorts[0]), go: () => { a.run(() => api.openPort(p.livePorts[0])); } });
+    if (p.livePorts[0]) items.push({ label: `Ouvrir le site de ${p.name}`, hint: String(p.livePorts[0]), go: () => openLink(`http://localhost:${p.livePorts[0]}`, p.id) });
     for (const e of s.editors) items.push({ label: `Ouvrir ${p.name} dans ${e === "code" ? "VS Code" : "Antigravity"}`, hint: "Projet", go: () => { a.run(() => api.openFolder(p.id, e)); } });
     items.push({ label: `Sessions Claude de ${p.name}`, hint: "Claude", go: () => a.claude(p) });
+    if (p.git) items.push({ label: `Enregistrer ou envoyer ${p.name}`, hint: "Git", go: () => a.select(p.id, "git") });
     items.push({ label: `Régler ${p.name}`, hint: "Projet", go: () => a.select(p.id, "settings") });
   }
   for (const r of s.ports) if (canFree(r.owner)) items.push({ label: `Libérer le port ${r.port}`, hint: ownerText(r.owner, r.process), go: () => a.free(r) });
@@ -27,7 +29,7 @@ function build(s: Snapshot, a: Actions): Item[] {
     } else service("Démarrer", "start");
   }
   for (const c of s.docker.containers) items.push({ label: `${c.running ? "Arrêter" : "Démarrer"} ${c.name}`, hint: "Conteneur", go: () => { a.run(() => api.setContainer(c.name, !c.running)); } });
-  items.push({ label: "Ajouter un projet", hint: "", go: a.add });
+  items.push({ label: "Ajouter un projet", hint: "", go: a.add }, { label: "Cloner un dépôt", hint: "", go: () => a.clone({ kind: "link", url: "" }) });
   for (const [v, l] of [["projects", "les projets"], ["claude", "les sessions Claude"], ["ports", "les ports"], ["services", "les services"], ["docker", "Docker"], ["packages", "les paquets"], ["forges", "les dépôts GitHub et GitLab"], ["journal", "le journal"]] as [View, string][])
     items.push({ label: `Voir ${l}`, hint: "", go: () => a.go(v) });
   return items;

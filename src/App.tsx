@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { api, type Place, type PortRow, type Project, type Session, type Snapshot, type Start } from "./ipc/client";
+import { api, type CloneSource, type Place, type PortRow, type Project, type Session, type Snapshot, type Start } from "./ipc/client";
 import { ClaudeCorner, ClaudeView, lastSize } from "./features/Claude";
+import { CloneHost } from "./features/Clone";
 import { ConflictDialog, FreeDialog, ReviewDialog } from "./features/Dialogs";
 import { DockerView } from "./features/Docker";
 import { ForgesView } from "./features/Forges";
+import { LinkHost } from "./features/Links";
 import { JournalView } from "./features/Journal";
 import { PackagesView } from "./features/Packages";
 import { Palette } from "./features/Palette";
@@ -11,10 +13,11 @@ import { PortsView } from "./features/Ports";
 import { ProjectsView } from "./features/Projects";
 import { ServicesView } from "./features/Services";
 import { Scene } from "./Scene";
+import { UpdateDialog, useUpdate } from "./features/Update";
 import { Icon, Modal } from "./ui";
 
 export type View = "projects" | "claude" | "ports" | "services" | "docker" | "packages" | "forges" | "journal";
-export type Tab = "claude" | "output" | "settings";
+export type Tab = "claude" | "output" | "commands" | "git" | "settings";
 type Ask = { kind: "review" | "conflict"; project: Project } | { kind: "free"; row: PortRow } | null;
 
 export interface Actions {
@@ -24,6 +27,7 @@ export interface Actions {
   stop: (p: Project) => void;
   free: (r: PortRow) => void;
   add: () => void;
+  clone: (s: CloneSource) => void;
   select: (id: string, tab?: Tab) => void;
   go: (v: View) => void;
   /** Ouvre Claude dans ce projet. */
@@ -36,7 +40,12 @@ const LOOK = { veil: 80, size: 14 };
 type Look = typeof LOOK;
 const readLook = (): Look => { try { return { ...LOOK, ...JSON.parse(localStorage.getItem("apparence") ?? "{}") }; } catch { return LOOK; } };
 
-function LookDialog({ look, setLook, onClose }: { look: Look; setLook: (l: Look) => void; onClose: () => void }) {
+function LookDialog({ look, setLook, check, onClose }: { look: Look; setLook: (l: Look) => void; check: () => Promise<unknown>; onClose: () => void }) {
+  const [said, setSaid] = useState("");
+  const ask = async () => {
+    setSaid("Recherche…");
+    try { if (await check()) onClose(); else setSaid("Portique est à jour."); } catch (e) { setSaid(String(e)); }
+  };
   return (
     <Modal title="Apparence" onClose={onClose} className="look">
       <h2>Apparence</h2>
@@ -48,6 +57,7 @@ function LookDialog({ look, setLook, onClose }: { look: Look; setLook: (l: Look)
         <input type="range" min={12} max={20} value={look.size} aria-valuetext={`${look.size} pixels`} onChange={(e) => setLook({ ...look, size: Number(e.target.value) })} />
         <span className="ends"><small>Petit</small><small>Grand</small></span>
       </label>
+      <div className="row version"><span>Version {__VERSION__}</span><button className="quiet" onClick={ask}>Chercher une mise à jour</button><small role="status">{said}</small></div>
       <footer><button className="btn" onClick={() => setLook(LOOK)}>Remettre par défaut</button><button className="btn go" onClick={onClose}>Terminé</button></footer>
     </Modal>
   );
@@ -66,6 +76,10 @@ export function App() {
   const [list, setList] = useState(true);
   const [claudeDir, setClaudeDir] = useState("");
   const [term, setTerm] = useState<number | null>(null);
+  const [cloning, setCloning] = useState<CloneSource | null>(null);
+  const [lost, setLost] = useState<Session[]>([]);
+  const { found: release, check } = useUpdate();
+  const [updating, setUpdating] = useState(false);
   const turn = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -74,6 +88,7 @@ export function App() {
       const s = await api.snapshot();
       // Une réponse plus ancienne n'écrase jamais une plus récente.
       if (mine === turn.current) setSnap(s);
+      if (s.show != null) { setTerm(s.show); setView("claude"); }
     } catch (e) {
       setError(String(e));
     }
@@ -89,6 +104,8 @@ export function App() {
     loop();
     return () => { live = false; clearTimeout(timer); };
   }, [refresh]);
+
+  useEffect(() => { api.lostSessions().then(setLost, () => {}); }, []);
 
   useEffect(() => {
     document.documentElement.style.setProperty("--voile", `${look.veil}%`);
@@ -126,6 +143,7 @@ export function App() {
 
   const actions: Actions = {
     run, select,
+    clone: setCloning,
     go: setView,
     claude: (p) => select(p.id, "claude"),
     launch: (p) => (p.trusted ? afterReview(p) : setAsk({ kind: "review", project: p })),
@@ -147,8 +165,15 @@ export function App() {
     if (here) setTerm(here.id);
     else startClaude({ kind: "resume", session: s.id }, { kind: "own" });
   };
+  const reopen = async () => {
+    const all = lost;
+    setLost([]);
+    for (const s of all) await startClaude({ kind: "resume", session: s.id }, { kind: "own" });
+    setView("claude");
+  };
   // Après un rechargement, on retrouve les sessions restées ouvertes.
   const shownTerm = snap?.terminals.some((t) => t.id === term) ? term : snap?.terminals[0]?.id ?? null;
+  const waiting = snap?.terminals.filter((t) => t.news && !t.over).length ?? 0;
   const talking = snap?.terminals.filter((t) => !t.over).length ?? 0;
 
   const active = snap?.projects.filter((p) => p.phase.kind === "running" || p.phase.kind === "starting").length ?? 0;
@@ -172,10 +197,11 @@ export function App() {
         {VIEWS.map(([id, label], i) => (
           <button key={id} className="nav" aria-current={view === id ? "page" : undefined} title={`${label}, Ctrl+${i + 1}`} onClick={() => setView(id)}>
             <Icon name={id} /><span>{label}</span>
-            {counts[id] != null && <b className="count" title={id === "ports" ? "Hors ports de Windows" : "En marche"}>{counts[id]}</b>}
+            {counts[id] != null && <b className="count" data-news={(id === "claude" && waiting > 0) || undefined} title={id === "ports" ? "Hors ports de Windows" : id === "claude" && waiting ? "Une session a fini ou t'attend" : "En marche"}>{counts[id]}</b>}
           </button>
         ))}
         <div className="quay-end">
+          {release && <button className="nav update" onClick={() => setUpdating(true)}>Version {release.version} disponible</button>}
           <ClaudeCorner usage={snap?.usage ?? null} onOpen={() => setView("claude")} />
           <button className="nav" title={active + talking > 0 ? "Apparence. Fermer la fenêtre laisse tout tourner, près de l'horloge." : "Apparence"} onClick={() => setLooking(true)}><Icon name="look" /><span>Apparence</span></button>
         </div>
@@ -184,6 +210,10 @@ export function App() {
       <main>
         <div role="alert">
           {error && <div className="error"><span>{error}</span><button className="quiet" onClick={() => setError(null)}>Fermer</button></div>}
+          {lost.length > 0 && (
+            <div className="lost"><span>{lost.length > 1 ? `${lost.length} sessions Claude étaient ouvertes` : `La session « ${lost[0].title} » était ouverte`} quand Portique s'est arrêté.</span>
+              <button className="btn go" onClick={reopen}>{lost.length > 1 ? "Les rouvrir" : "La rouvrir"}</button><button className="quiet" onClick={() => { setLost([]); api.forgetLost(); }}>Non merci</button></div>
+          )}
         </div>
         {!snap ? <section className="pan"><p className="loading">Lecture de la machine…</p></section>
           : view === "projects" ? <ProjectsView snap={snap} selected={selected} tab={tab} setTab={setTab} desk={desk} find={find} actions={actions} />
@@ -196,7 +226,10 @@ export function App() {
             : <JournalView />)}
       </main>
 
-      {looking && <LookDialog look={look} setLook={setLook} onClose={() => setLooking(false)} />}
+      <LinkHost run={run} />
+      <CloneHost view={snap?.clone ?? null} ask={cloning} setAsk={setCloning} actions={actions} />
+      {looking && <LookDialog look={look} setLook={setLook} check={async () => { const r = await check(); if (r) setUpdating(true); return r; }} onClose={() => setLooking(false)} />}
+      {updating && release && <UpdateDialog release={release} onClose={() => setUpdating(false)} busy={[...(snap?.projects ?? []).filter((p) => p.phase.kind === "running" || p.tasks.some((t) => t.phase.kind === "running")).map((p) => p.name), ...(talking ? [talking > 1 ? `${talking} sessions Claude, à rouvrir ensuite` : "ta session Claude, à rouvrir ensuite"] : [])]} />}
       {palette && snap && <Palette snap={snap} actions={actions} resume={resume} onClose={() => setPalette(false)} />}
       {ask?.kind === "review" && <ReviewDialog project={ask.project} onClose={() => setAsk(null)} onApproved={() => { setAsk(null); afterReview(ask.project); }} />}
       {ask?.kind === "conflict" && snap && (

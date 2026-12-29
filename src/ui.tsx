@@ -43,12 +43,14 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
 
 const COLORS = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
 
-/** Couleurs de terminal. Tout le reste est du texte, jamais du HTML. */
-export function Ansi({ text }: { text: string }) {
-  const out: ReactNode[] = [];
+export interface LinkActions { open: (url: string) => void; menu: (url: string, x: number, y: number) => void }
+
+/** Couleurs de terminal et adresses cliquables. Tout le reste est du texte, jamais du HTML. */
+export function Ansi({ text, links }: { text: string; links?: LinkActions }) {
+  const parts: { text: string; cls: string }[] = [];
   let cls = new Set<string>();
   // eslint-disable-next-line no-control-regex
-  text.split(/(\u001b\[[0-9;?]*[A-Za-z])/).forEach((part, i) => {
+  text.split(/(\u001b\[[0-9;?]*[A-Za-z])/).forEach((part) => {
     if (part.startsWith("\u001b[")) {
       if (!part.endsWith("m")) return;
       const codes = part.slice(2, -1).split(";").map(Number);
@@ -64,25 +66,55 @@ export function Ansi({ text }: { text: string }) {
         else if (c === 39) color(-1);
         else if (c === 38 || c === 48) k += codes[k + 1] === 5 ? 2 : 4;
       }
-    } else if (part) out.push(<span key={i} className={[...cls].join(" ")}>{part}</span>);
+    } else if (part) parts.push({ text: part, cls: [...cls].join(" ") });
   });
+  // Une adresse est souvent coupée par une couleur, comme le port chez Vite : on la cherche dans la ligne entière.
+  const spans = (from: number, to: number) => {
+    let at = 0;
+    return parts.map((p, i) => {
+      const cut = p.text.slice(Math.max(0, from - at), Math.max(0, to - at));
+      at += p.text.length;
+      return cut && <span key={i} className={p.cls}>{cut}</span>;
+    });
+  };
+  const whole = parts.map((p) => p.text).join("");
+  const out: ReactNode[] = [];
+  let done = 0;
+  for (const m of links ? whole.matchAll(/\b(?:https?|exp):\/\/[^\s<>"'`]+/g) : []) {
+    const url = m[0].replace(/[.,;:!?)\]}]+$/, "");
+    const end = m.index + url.length;
+    out.push(<span key={done}>{spans(done, m.index)}</span>, (
+      <span key={`l${m.index}`} className="url">
+        <button title="Ouvrir" onClick={() => links!.open(url)}>{spans(m.index, end)}<Icon name="open" /></button>
+        <button aria-label={`Choisir où ouvrir ${url}`} title="Choisir où ouvrir" onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); links!.menu(url, b.left, b.bottom + 6); }}><Icon name="down" /></button>
+      </span>
+    ));
+    done = end;
+  }
+  out.push(<span key="fin">{spans(done, whole.length)}</span>);
   return <>{out}</>;
 }
 
 /** Sortie qui suit la fin du texte, sauf si l'utilisateur est remonté. */
-export function Output({ lines, empty }: { lines: string[]; empty: string }) {
+export function Output({ lines, empty, links }: { lines: string[]; empty: string; links?: LinkActions }) {
   const ref = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   useEffect(() => { if (stick.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight; }, [lines]);
   return (
     <div ref={ref} className="output" tabIndex={0} role="log" aria-label="Sortie"
       onScroll={(e) => { const t = e.currentTarget; stick.current = t.scrollHeight - t.scrollTop - t.clientHeight < 24; }}>
-      {lines.length ? lines.map((l, i) => <div key={i}>{l ? <Ansi text={l} /> : "\u00a0"}</div>) : <p>{empty}</p>}
+      {lines.length ? lines.map((l, i) => <div key={i}>{l ? <Ansi text={l} links={links} /> : "\u00a0"}</div>) : <p>{empty}</p>}
     </div>
   );
 }
 
 const PATHS = {
+  more: "M5 12h.01M12 12h.01M19 12h.01",
+  open: "M10 5H5v14h14v-5M13 4h7v7M20 4l-9 9",
+  down: "M6 9l6 6 6-6",
+  globe: "M12 3a9 9 0 1 0 .1 0M3 12h18M12 3c-5 5-5 13 0 18M12 3c5 5 5 13 0 18",
+  phone: "M7 3h10v18H7zM11 18h2",
+  copy: "M9 9h11v11H9zM15 9V4H4v11h5",
   projects: "M4 6h16M4 12h16M4 18h10",
   claude: "M4 5h16v11H9l-5 4zM8 9l2 2-2 2M12 13h4",
   ports: "M12 6v15M5 14c0 4 3 7 7 7s7-3 7-7M8 9h8M12 2a2 2 0 1 0 .1 0",

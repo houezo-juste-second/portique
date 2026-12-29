@@ -7,12 +7,12 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const project = (id: string, over: Partial<Project>): Project => ({
   id, dir: `C:\\dev\\${id}`, name: id, script: "dev", port: null, services: [], containers: [], compose: false, openBrowser: true,
   detected: { exists: true, pm: "pnpm", scripts: { dev: "next dev", build: "next build", test: "vitest" }, framework: "Next.js", composeFile: null, needsInstall: false },
-  phase: { kind: "stopped" }, trusted: true, expectedPort: 3000, livePorts: [], conflict: false, links: [], since: null, ...over,
+  phase: { kind: "stopped" }, trusted: true, expectedPort: 3000, livePorts: [], conflict: false, links: [], since: null, tasks: [], git: { branch: "main", upstream: true, ahead: 0, behind: 0, changed: 0 }, ...over,
 });
 
 const s: Snapshot = {
   projects: empty ? [] : [
-    project("boutique", { phase: { kind: "running" }, livePorts: [3000], since: Date.now() - 42 * 60000, services: ["MongoDB"],
+    project("boutique", { git: { branch: "main", upstream: true, ahead: 2, behind: 1, changed: 4 }, phase: { kind: "running" }, livePorts: [3000], since: Date.now() - 42 * 60000, services: ["MongoDB"],
       links: [{ kind: "service", name: "MongoDB Server", state: "running" }, { kind: "container", name: "redis-cache", state: "running" }], containers: ["redis-cache"] }),
     project("api-client", { expectedPort: 8080, compose: true, links: [{ kind: "compose", name: "Compose 0/2", state: "stopped" }],
       detected: { exists: true, pm: "npm", scripts: { "start:dev": "nest start --watch" }, framework: "NestJS", composeFile: "compose.yml", needsInstall: true }, script: "start:dev", trusted: false }),
@@ -27,7 +27,7 @@ const s: Snapshot = {
     { port: 6379, pid: 5012, process: "com.docker.backend", path: "C:\\Program Files\\Docker\\Docker\\resources\\com.docker.backend.exe", startedAt: "1", network: true, http: false, owner: { kind: "container", name: "redis-cache" } },
     { port: 27017, pid: 3300, process: "mongod", path: "C:\\Program Files\\MongoDB\\Server\\8.2\\bin\\un-chemin-volontairement-tres-long-pour-verifier-la-mise-en-page-du-tableau\\mongod.exe", startedAt: null, network: false, http: false, owner: { kind: "service", name: "MongoDB", label: "MongoDB Server" } },
   ],
-  terminals: [], editors: ["code", "antigravity"],
+  terminals: [], clone: null, show: null, editors: ["code", "antigravity"],
   usage: empty ? null : { at: Date.now() - 12 * 60000, fiveHour: { used: 34, resets: Date.now() / 1000 + 7200 }, sevenDay: { used: 83, resets: Date.now() / 1000 + 3 * 86400 } },
   services: empty ? [] : [{ name: "com.docker.service", label: "Docker Desktop Service", state: "stopped" }, { name: "MongoDB", label: "MongoDB Server", state: "running" }],
   docker: empty ? { engine: "off", containers: [] } : { engine: "on", containers: [
@@ -39,7 +39,7 @@ const journal: Entry[] = [
   { at: Date.now() - 60000, action: "Lancer un projet", target: "boutique", ok: true, detail: "" },
   { at: Date.now() - 90000, action: "Démarrer le service", target: "MongoDB", ok: false, detail: "Autorisation Windows refusée : rien n'a été modifié." },
 ];
-const out = ["\u001b[2m· pnpm run dev\u001b[0m", "", "> boutique@0.1.0 dev C:\\dev\\boutique", "> next dev", "", "\u001b[1m\u001b[35m▲ Next.js 16\u001b[0m", "- Local:   \u001b[36mhttp://localhost:3000\u001b[0m", "", "\u001b[32m✓\u001b[0m Ready in 412ms", "\u001b[33m⚠\u001b[0m Image « hero.jpg » sans dimensions", " GET / 200 in 38ms", " GET /panier 200 in 21ms", "<script>alert(1)</script>"];
+const out = ["\u001b[2m· pnpm run dev\u001b[0m", "", "> boutique@0.1.0 dev C:\\dev\\boutique", "> next dev", "", "\u001b[1m\u001b[35m▲ Next.js 16\u001b[0m", "- Local:   \u001b[36mhttp://localhost:\u001b[1m3000\u001b[22m/\u001b[0m", "- Expo:    exp://192.168.1.4:8081", "", "\u001b[32m✓\u001b[0m Ready in 412ms", "\u001b[33m⚠\u001b[0m Image « hero.jpg » sans dimensions", " GET / 200 in 38ms", " GET /panier 200 in 21ms", "<script>alert(1)</script>"];
 
 const storage = {
   images: [
@@ -68,22 +68,43 @@ export function attach(id: number, onData: (b: Uint8Array) => void) {
   say(id, "\u001b[38;2;215;119;87m ▐▛███▜▌\u001b[0m   \u001b[1mClaude Code\u001b[0m\r\n\u001b[38;2;215;119;87m▝▜█████▛▘\u001b[0m  \u001b[90mC:\\dev\\boutique\u001b[0m\r\n\r\n\u001b[32m●\u001b[0m Lecture de \u001b[1mpanier.ts\u001b[0m\r\n\u001b[31m- const total = 0\u001b[0m\r\n\u001b[34m+ const total = somme(articles)\u001b[0m\r\n\r\n> ");
 }
 
+export async function update(step: (n: number) => void) { for (const n of [10, 45, 80]) { step(n); await wait(400); } throw "Mise à jour refusée : sa signature n'est pas la bonne."; }
+
 export async function answer(cmd: string, a: any): Promise<unknown> {
   await wait(40);
   const p = s.projects.find((x) => x.id === a.id);
   const phase = (x: Phase) => { if (p) p.phase = x; };
   switch (cmd) {
     case "snapshot": return structuredClone(s);
+    case "link_choices": return [{ target: { kind: "default" }, label: "Navigateur par défaut", ready: true }, { target: { kind: "chrome" }, label: "Chrome", ready: true }, { target: { kind: "edge" }, label: "Edge", ready: true },
+      { target: { kind: "avd", name: "Pixel_4" }, label: "Pixel 4", ready: false }, { target: { kind: "device", serial: "ABC1" }, label: "Pixel 8", ready: true }];
+    case "open_link": await wait(a.target.kind === "avd" ? 1500 : 50); document.body.dataset.opened = `${document.body.dataset.opened ?? ""}${a.url} ${JSON.stringify(a.target)}\n`; return;
+    case "claude_lost": return new URLSearchParams(location.search).has("coupure") ? sessions.slice(0, 1).concat(sessions[3]) : [];
+    case "terminal_read": s.terminals.forEach((t) => { if (t.id === a.id) t.news = null; }); return;
+    case "git_changes": return a.id !== "boutique" ? [] : [{ path: "src/panier.ts", from: null, state: "changed", secret: false }, { path: "src/composants/ligne-du-panier.tsx", from: null, state: "new", secret: false }, { path: ".env.local", from: null, state: "new", secret: true }, { path: "src/ancien.ts", from: null, state: "deleted", secret: false }];
+    case "git_save": await wait(500); document.body.dataset.saved = JSON.stringify(a.paths); p!.git!.changed = 1; p!.git!.ahead++; return;
+    case "git_sync": await wait(500); if (a.action === "push") p!.git!.ahead = 0; return;
+    case "run_script": p!.tasks = [...p!.tasks.filter((t) => t.script !== a.script), { script: a.script, phase: { kind: "running" }, at: Date.now() }]; setTimeout(() => { p!.tasks.find((t) => t.script === a.script)!.phase = a.script === "test" ? { kind: "failed", message: "Échec, code 1" } : { kind: "stopped" }; }, 1200); return;
+    case "clone_start": {
+      const name = a.source.url?.split("/").pop() || a.source.repo.split("/").pop();
+      if (a.source.url === "x") throw "Colle un lien qui commence par https://, comme https://github.com/nom/projet.";
+      s.clone = { name, kind: "working", step: "Lecture du code par HoneyClone" };
+      const verdict = (level: any, reasons: string[]) => ({ level, reasons, note: "", deep: false });
+      setTimeout(() => { s.clone = name === "piege" ? { name, kind: "refused", verdict: verdict("caught", ["dépend de event-stream@3.3.6, un malware connu (MAL-2018-1 sur osv.dev)"]) } : name === "louche" ? { name, kind: "ask", verdict: verdict("suspect", ["nomme des endroits où navigateurs et portefeuilles gardent leurs secrets (config/index.js)", "appelle une adresse écrite dans le code : 203.0.113.9"]) } : { name, kind: "done", project: "blog", dir: `C:\\dev\\${name}`, verdict: verdict("clean", []) }; }, 1500);
+      return true;
+    }
+    case "clone_decide": case "clone_cancel": s.clone = null; return;
     case "claude_sessions": return structuredClone(sessions);
     case "claude_account": return { installed: true, loggedIn: true, email: "awa@exemple.dev", plan: "pro" };
     case "claude_start": {
       const old = sessions.find((x) => x.id === a.start.session);
       const id = s.terminals.length + 1;
-      s.terminals.push({ id, session: a.start.kind === "fork" ? null : old?.id ?? null, dir: old?.dir ?? "C:\\dev\\boutique", over: false, context: 34 });
+      s.terminals.push({ id, session: a.start.kind === "fork" ? null : old?.id ?? null, dir: old?.dir ?? "C:\\dev\\boutique", over: false, context: 34, news: id === 1 ? null : "ask" });
       return id;
     }
     case "terminal_write": say(a.id, a.data === "\r" ? "\r\n> " : a.data); return;
     case "terminal_close": s.terminals = s.terminals.filter((t) => t.id !== a.id); return;
+    case "update_check": return new URLSearchParams(location.search).has("maj") ? { version: "1.6.0", notes: "Page Paramètres.\nBarre latérale au choix." } : null;
     case "journal": return empty ? [] : journal;
     case "project_logs": return { run: 1, next: out.length, lines: a.id === "boutique" && !a.since ? out : [] };
     case "container_logs": return ["Ready to accept connections tcp"];

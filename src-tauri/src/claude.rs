@@ -44,6 +44,7 @@ pub struct Terminal {
     pub over: bool,
     /// Part du contexte utilisée, en pourcentage, dès que Claude l'a annoncée.
     pub context: Option<f64>,
+    pub news: Option<News>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -82,6 +83,17 @@ struct Term {
     pty: Pty,
     screen: Mutex<Screen>,
     over: AtomicBool,
+    /// Partie d'elle-même, par exemple avec /exit : inutile de proposer de la rouvrir.
+    left: AtomicBool,
+    news: Mutex<Option<News>>,
+}
+
+/// Ce que Claude vient de signaler.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum News {
+    Done,
+    Ask,
 }
 
 type Seen = HashMap<PathBuf, (u64, u64, Option<Session>)>;
@@ -92,6 +104,12 @@ pub struct Claude {
     terms: Mutex<Vec<Arc<Term>>>,
     seen: Mutex<Seen>,
     account: Mutex<Option<(Instant, Account)>>,
+    /// Sessions ouvertes quand Portique s'est arrêté la dernière fois.
+    lost: Mutex<Vec<String>>,
+    /// Dernière liste écrite. `None` une fois la fermeture commencée : la liste reste alors telle quelle.
+    kept: Mutex<Option<Vec<String>>>,
+    /// Terminal demandé en cliquant sur une notification.
+    wanted: Mutex<Option<u32>>,
 }
 
 fn exe() -> Res<PathBuf> {
@@ -203,7 +221,10 @@ impl Claude {
     pub fn new(data: &Path) -> Claude {
         // Restes d'une exécution précédente.
         let _ = fs::remove_dir_all(data.join(CONTEXT));
-        Claude { data: data.into(), next: AtomicU32::new(1), terms: Default::default(), seen: Default::default(), account: Default::default() }
+        let _ = fs::remove_dir_all(data.join(EVENTS));
+        let lost: Vec<String> = fs::read(data.join(OPEN)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let lost: Vec<String> = lost.into_iter().filter(|s| valid_id(s)).take(20).collect();
+        Claude { kept: Mutex::new(Some(lost.clone())), lost: Mutex::new(lost), wanted: Default::default(), data: data.into(), next: AtomicU32::new(1), terms: Default::default(), seen: Default::default(), account: Default::default() }
     }
 
     pub fn sessions(&self) -> Vec<Session> {
@@ -250,7 +271,7 @@ impl Claude {
             .map(|t| {
                 let session = open.get(&t.pty.pid).cloned().or_else(|| t.session.clone());
                 let context = session.as_ref().and_then(|s| fs::read_to_string(self.data.join(CONTEXT).join(s)).ok()?.parse().ok());
-                Terminal { id: t.id, session, dir: t.dir.display().to_string(), over: t.over.load(Ordering::SeqCst), context }
+                Terminal { id: t.id, session, dir: t.dir.display().to_string(), over: t.over.load(Ordering::SeqCst), context, news: *t.news.lock().unwrap() }
             })
             .collect()
     }
@@ -291,8 +312,11 @@ impl Claude {
         if !dir.is_dir() {
             return Err("Ce dossier est introuvable.".into());
         }
-        if let Some(s) = self.status_line() {
+        if let Some(s) = self.settings() {
             args.splice(0..0, ["--settings".to_string(), s]);
+        }
+        if let Some(id) = id {
+            self.lost.lock().unwrap().retain(|s| s != id);
         }
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let (pty, mut out) = Pty::spawn(&exe, &args, &dir, NESTED, cols, rows).map_err(|e| format!("Claude Code n'a pas pu démarrer : {e}"))?;
@@ -304,6 +328,8 @@ impl Claude {
             pty,
             screen: Mutex::new(Screen { kept: vec![], sink: None }),
             over: AtomicBool::new(false),
+            left: AtomicBool::new(false),
+            news: Mutex::new(None),
         });
         self.terms.lock().unwrap().push(t.clone());
         let r = t.clone();
@@ -315,7 +341,7 @@ impl Claude {
         });
         let w = t.clone();
         std::thread::spawn(move || {
-            w.pty.wait();
+            w.left.store(w.pty.wait() == 0, Ordering::SeqCst);
             w.pty.close();
             w.over.store(true, Ordering::SeqCst);
         });
@@ -336,7 +362,12 @@ impl Claude {
     }
 
     pub fn write(&self, id: u32, data: &str) -> Res<()> {
-        self.term(id)?.pty.write(data.as_bytes()).map_err(|_| "Cette session est terminée.".into())
+        let t = self.term(id)?;
+        // xterm signale aussi l'entrée et la sortie du curseur : ce n'est pas une réponse.
+        if !matches!(data, "\u{1b}[I" | "\u{1b}[O") {
+            *t.news.lock().unwrap() = None;
+        }
+        t.pty.write(data.as_bytes()).map_err(|_| "Cette session est terminée.".into())
     }
 
     pub fn resize(&self, id: u32, cols: u16, rows: u16) -> Res<()> {
@@ -352,8 +383,71 @@ impl Claude {
         Ok(())
     }
 
+    /// L'utilisateur a ce terminal sous les yeux.
+    pub fn read(&self, id: u32) {
+        if let Ok(t) = self.term(id) {
+            *t.news.lock().unwrap() = None;
+        }
+    }
+
+    /// Sessions à proposer après une coupure : encore là, et ouvertes nulle part.
+    pub fn lost(&self) -> Vec<Session> {
+        let ids = self.lost.lock().unwrap().clone();
+        if ids.is_empty() {
+            return vec![];
+        }
+        self.sessions().into_iter().filter(|s| ids.contains(&s.id) && s.exists && s.pid.is_none()).collect()
+    }
+
+    pub fn forget_lost(&self) {
+        self.lost.lock().unwrap().clear();
+    }
+
+    pub fn want(&self, id: u32) {
+        *self.wanted.lock().unwrap() = Some(id);
+    }
+
+    pub fn take_wanted(&self) -> Option<u32> {
+        self.wanted.lock().unwrap().take()
+    }
+
+    /// Appelé chaque seconde : note les sessions ouvertes et relève ce que Claude a signalé.
+    pub fn tick(&self) -> Vec<(u32, News, String)> {
+        let terms = self.terminals();
+        {
+            let gone: Vec<u32> = self.terms.lock().unwrap().iter().filter(|t| t.left.load(Ordering::SeqCst)).map(|t| t.id).collect();
+            let mut now = self.lost.lock().unwrap().clone();
+            now.extend(terms.iter().filter(|t| !gone.contains(&t.id)).filter_map(|t| t.session.clone()));
+            let mut kept = self.kept.lock().unwrap();
+            if kept.as_ref().is_some_and(|k| *k != now) {
+                let tmp = self.data.join(format!("{OPEN}.tmp"));
+                if fs::write(&tmp, serde_json::to_vec(&now).unwrap_or_default()).is_ok() && fs::rename(&tmp, self.data.join(OPEN)).is_ok() {
+                    *kept = Some(now);
+                }
+            }
+        }
+        let mut out = vec![];
+        for f in fs::read_dir(self.data.join(EVENTS)).into_iter().flatten().flatten() {
+            let id = f.file_name().to_string_lossy().into_owned();
+            let news = match fs::read_to_string(f.path()).unwrap_or_default().as_str() {
+                "ask" => News::Ask,
+                "done" => News::Done,
+                _ => continue,
+            };
+            let _ = fs::remove_file(f.path());
+            let Some(t) = terms.iter().find(|t| t.session.as_deref() == Some(&id)) else { continue };
+            if let Ok(t) = self.term(t.id) {
+                *t.news.lock().unwrap() = Some(news);
+            }
+            let title = self.session(&id).map(|s| s.title).unwrap_or("Nouvelle session".into());
+            out.push((t.id, news, title));
+        }
+        out
+    }
+
     /// Avant de quitter : chaque session est prévenue et finit d'écrire sa conversation.
     pub fn close_all(&self) {
+        *self.kept.lock().unwrap() = None;
         let all: Vec<_> = self.terms.lock().unwrap().drain(..).collect();
         let hs: Vec<_> = all.into_iter().map(|t| std::thread::spawn(move || t.pty.close())).collect();
         for h in hs {
@@ -394,17 +488,22 @@ impl Claude {
 
     /// Claude transmet l'utilisation à sa barre d'état : Portique se fait passer pour elle,
     /// seulement dans les sessions qu'il lance, et sauf si l'utilisateur a déjà la sienne.
-    fn status_line(&self) -> Option<String> {
+    ///
+    /// Même principe pour savoir quand il a fini ou attend un accord. Tes propres réglages restent actifs.
+    fn settings(&self) -> Option<String> {
         let mine = fs::read(home()?.join("settings.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-        if mine.is_some_and(|j| !j["statusLine"].is_null()) {
-            return None;
-        }
+        let has_line = mine.is_some_and(|j| !j["statusLine"].is_null());
         let exe = win::short_path(&std::env::current_exe().ok()?)?.replace('\\', "/");
         // Lu par bash ou PowerShell selon le poste : aucun caractère à protéger.
         if !exe.chars().all(|c| c.is_alphanumeric() || "/:._~-".contains(c)) {
             return None;
         }
-        Some(serde_json::json!({ "statusLine": { "type": "command", "command": format!("{exe} {STATUS}") } }).to_string())
+        let hook = serde_json::json!([{ "hooks": [{ "type": "command", "command": format!("{exe} {EVENT}"), "timeout": 10 }] }]);
+        let mut j = serde_json::json!({ "hooks": { "Stop": hook, "Notification": hook } });
+        if !has_line {
+            j["statusLine"] = serde_json::json!({ "type": "command", "command": format!("{exe} {STATUS}") });
+        }
+        Some(j.to_string())
     }
 }
 
@@ -429,6 +528,21 @@ const USAGE: &str = "claude-utilisation.json";
 /// Un petit fichier par session : plusieurs barres d'état peuvent écrire en même temps.
 const CONTEXT: &str = "contexte";
 const STATUS: &str = "--claude-status";
+pub const DATA: &str = "PORTIQUE_DATA";
+const EVENT: &str = "--claude-event";
+/// Un petit fichier par session qui vient de finir ou d'attendre.
+const EVENTS: &str = "evenements";
+const OPEN: &str = "sessions-ouvertes.json";
+
+fn read_event(j: &Value) -> Option<(&str, &'static str)> {
+    let id = j["session_id"].as_str().filter(|s| valid_id(s))?;
+    let what = match (j["hook_event_name"].as_str()?, j["notification_type"].as_str()) {
+        ("Stop", _) => "done",
+        ("Notification", Some("permission_prompt" | "elicitation_dialog")) => "ask",
+        _ => return None,
+    };
+    Some((id, what))
+}
 
 fn window(j: &Value) -> Option<Window> {
     Some(Window { used: j["used_percentage"].as_f64()?.clamp(0.0, 100.0), resets: j["resets_at"].as_u64()? })
@@ -451,14 +565,21 @@ fn read_context(j: &Value) -> Option<(&str, f64)> {
 
 /// Mode barre d'état : lit ce que Claude transmet, garde l'utilisation, affiche une ligne, puis se termine.
 pub fn status_main(args: &[String]) -> Option<i32> {
-    if args.len() != 2 || args[1] != STATUS {
+    if args.len() != 2 || (args[1] != STATUS && args[1] != EVENT) {
         return None;
     }
     let mut b = Vec::new();
     let _ = std::io::stdin().take(1024 * 1024).read_to_end(&mut b);
     let j: Value = serde_json::from_slice(&b).unwrap_or_default();
+    // Transmis par Portique à Claude, puis à ce programme.
+    let data = std::env::var_os(DATA).map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("APPDATA")?).join("dev.portique.app")));
+    if args[1] == EVENT {
+        if let (Some(dir), Some((id, what))) = (&data, read_event(&j)) {
+            let _ = fs::create_dir_all(dir.join(EVENTS)).and_then(|_| fs::write(dir.join(EVENTS).join(id), what));
+        }
+        return Some(0);
+    }
     let (u, line) = read_status(&j, store::now());
-    let data = std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("dev.portique.app"));
     if let (Some(dir), Some((id, used))) = (&data, read_context(&j)) {
         let _ = fs::create_dir_all(dir.join(CONTEXT)).and_then(|_| fs::write(dir.join(CONTEXT).join(id), used.to_string()));
     }

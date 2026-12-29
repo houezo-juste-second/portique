@@ -31,6 +31,17 @@ Usage personnel, Windows 11. Ce document complète le cahier des charges 0.1 et 
   - L'utilisation et le contexte viennent de la ligne d'état de Claude Code, réglée pour les seules sessions lancées par Portique. Elle ne se met donc à jour que si une session est ouverte dans Portique.
 - **Audit :** `npm run app:build` contrôle d'abord les dépendances npm et les crates Rust compilées pour Windows, auprès du registre npm et d'OSV.dev, qui reprend la base RustSec. Une faille connue, ou l'absence de réseau, arrête la construction. Une crate seulement signalée comme non maintenue ne l'arrête pas.
 
+- **Ouvrir un lien (1.5) :** navigateur par défaut, Chrome, Edge, Firefox, émulateur ou téléphone Android. Le dernier choix est retenu par projet. Le cœur n'accepte que les adresses http, https et exp, et choisit lui-même le programme. Pour Android, `adb reverse` relie le port local de l'appareil à celui de cette machine. Dans le terminal de Claude, un clic montre la vraie adresse avant d'ouvrir.
+
+- **Clonage vérifié (1.5) :** le dépôt attend dans un dossier `.portique-clone-…` à côté de sa destination. HoneyClone le lit toujours, sans question. Rien de suspect : il est gardé. Danger prouvé : il est effacé. Doute ou contrôle impossible : tu décides. L'essai dans la machine isolée (WSL) est à la demande. La version gardée est exactement celle qui a été lue.
+- **Paquets npm :** nom et version comparés aux malwares connus d'OSV.dev, par HoneyClone, avant l'installation. Sans réseau ou sans HoneyClone, l'installation continue.
+- **Commandes :** l'interface renvoie le texte qu'elle a montré ; s'il a changé, rien n'est lancé.
+- **Git :** jamais d'envoi forcé, récupération seulement sans fusion. Un fichier qui ressemble à un secret n'est jamais coché d'avance.
+- **Signaux de Claude :** hooks `Stop` et `Notification` ajoutés aux seules sessions lancées par Portique. Notification Windows si la fenêtre n'est pas sous les yeux.
+- **Reprise :** les sessions ouvertes sont notées dans `sessions-ouvertes.json`. Celles fermées par toi, ou par `/exit`, n'y restent pas.
+
+- **Mises à jour :** lues sur la page GitHub du projet, installées seulement après un clic. Le fichier est refusé si sa signature ne correspond pas à la clé publique de `tauri.conf.json`. La clé privée vit dans `%USERPROFILE%\.portique-cle`, hors du dépôt ; `npm run publier` l'utilise sans l'afficher. Si elle est perdue, les Portique installés n'accepteront plus de mise à jour.
+
 ## Garanties
 - Chaque commande de l'interface est autorisée une par une dans `capabilities/main.json`. Pas de plugin shell.
 - Un projet ne démarre que si l'empreinte de ses scripts et de son fichier Compose est celle que tu as approuvée.

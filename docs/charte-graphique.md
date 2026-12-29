@@ -16,6 +16,8 @@
 - **Voile :** réglable de 72 à 95 %. En dessous, le texte deviendrait difficile à lire sur l'horizon.
 - **Polices :** Hanken Grotesk pour l'interface, Cascadia Mono pour le terminal et les sorties. Embarquées, aucun chargement distant.
 - **Formes :** panneaux 16 px, éléments 12 px, boutons 9 px. Pas de contour sur les boutons, pas de flou.
+- **Actions secondaires :** derrière « ⋯ ». Une seule exception : « Coller l'erreur » apparaît quand le projet est en erreur.
+- **Partage de l'espace :** la largeur de la liste et la hauteur de la sortie se règlent en glissant, ou aux flèches. Double-clic pour revenir à l'origine.
 - **États :** jamais la couleur seule. Le point est plein en marche, vide à l'arrêt, barré en erreur.
 - **Terminal :** fond transparent, sur le même voile que le panneau.
 - **Mouvement :** un seul, le point en cours de démarrage. Coupé si Windows demande moins d'animations.

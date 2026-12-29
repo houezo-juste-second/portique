@@ -455,25 +455,15 @@ impl Forge {
         out
     }
 
-    /// Clone dans `parent`. Le jeton passe par l'environnement de git, jamais par l'URL ni les arguments,
+    /// Commande de clonage vers `dest`. Le jeton passe par l'environnement de git, jamais par l'URL ni les arguments,
     /// et n'est proposé qu'au serveur de la forge.
-    pub fn clone_repo(&self, repo: &str, parent: &Path) -> Res<std::path::PathBuf> {
+    pub fn clone_repo(&self, repo: &str, dest: &Path) -> Res<Command> {
         if !valid_repo(repo) {
             return Err("Nom de dépôt invalide.".into());
         }
         let git = find_exe("git.exe").ok_or("Git est introuvable dans le PATH.")?;
-        let dest = parent.join(repo.rsplit('/').next().unwrap_or(repo));
-        if dest.exists() {
-            return Err(format!("{} existe déjà.", dest.display()));
-        }
         let t = self.token(None)?;
-        let o = clone_command(&git, &self.web, repo, &dest, self.kind, &t.access).output().map_err(|e| e.to_string())?;
-        if !o.status.success() {
-            let e = String::from_utf8_lossy(&o.stderr).replace(&t.access, "•••");
-            let last = e.lines().rev().find(|l| l.starts_with("fatal") || l.starts_with("error")).unwrap_or("Git a échoué.");
-            return Err(last.to_string());
-        }
-        Ok(dest)
+        Ok(clone_command(&git, &self.web, repo, dest, self.kind, &t.access))
     }
 }
 

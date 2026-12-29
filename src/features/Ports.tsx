@@ -1,8 +1,9 @@
 import { useState } from "react";
 import type { Actions } from "../App";
-import { api, type PortRow } from "../ipc/client";
+import type { PortRow } from "../ipc/client";
 import { Empty } from "../ui";
 import { canFree, ownerText } from "./Dialogs";
+import { OpenButton } from "./Links";
 
 export function PortsView({ rows, actions }: { rows: PortRow[]; actions: Actions }) {
   const [all, setAll] = useState(false);
@@ -25,7 +26,7 @@ export function PortsView({ rows, actions }: { rows: PortRow[]; actions: Actions
                 <td><strong>{ownerText(r.owner, r.process)}</strong><small title={r.path ?? undefined}>{r.path ?? r.process}, processus {r.pid}</small></td>
                 <td className="nowrap">{r.network ? <span className="open" title="Ce programme écoute sur toutes les interfaces. Le pare-feu de Windows peut encore le bloquer.">Le réseau</span> : "Cette machine"}</td>
                 <td className="acts">
-                  {r.http && <button className="btn" onClick={() => actions.run(() => api.openPort(r.port))}>Ouvrir</button>}
+                  {r.http && <OpenButton url={`http://localhost:${r.port}`} project={r.owner.kind === "project" ? r.owner.id : undefined} />}
                   {canFree(r.owner) && <button className="btn" onClick={() => actions.free(r)}>Libérer</button>}
                 </td>
               </tr>
